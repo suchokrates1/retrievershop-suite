@@ -72,8 +72,50 @@ def test_build_receiver_truncates_long_pickup_point_street():
     receiver = build_receiver(order_data)
 
     assert receiver["street"] == truncate_pickup_street(long_street)
-    assert len(receiver["street"]) == 35
+    assert receiver["street"] == "Piasta 140h"
+    assert len(receiver["street"]) <= 35
     assert receiver["point"] == "AL042BI1"
+
+
+def test_truncate_pickup_street_leaves_short_address_unchanged():
+    assert truncate_pickup_street("Kaliskiego 39") == "Kaliskiego 39"
+    assert truncate_pickup_street("gen. Jana Kowalskiego 16") == "gen. Jana Kowalskiego 16"
+    assert truncate_pickup_street("Inżynierska 81A") == "Inżynierska 81A"
+    assert truncate_pickup_street("Drukarska 2") == "Drukarska 2"
+
+
+def test_truncate_pickup_street_strips_leading_titles_and_keeps_house_number():
+    assert (
+        truncate_pickup_street("prof. dr. Mieczysława Michałowicza 12")
+        == "Mieczysława Michałowicza 12"
+    )
+    assert (
+        truncate_pickup_street("Płk. Franciszka Niepokólczyckiego 39A")
+        == "Franciszka Niepokólczyckiego 39A"
+    )
+    assert (
+        truncate_pickup_street("Generała Zygmunta Waltera-Jankego 96")
+        == "Zygmunta Waltera-Jankego 96"
+    )
+    assert (
+        truncate_pickup_street("Marszałka Edwarda Śmigłego-Rydza 32a")
+        == "Edwarda Śmigłego-Rydza 32a"
+    )
+    assert (
+        truncate_pickup_street("prof. dr. hab. inż. Mieczysława Michałowicza 12")
+        == "Mieczysława Michałowicza 12"
+    )
+    assert (
+        truncate_pickup_street("gen. dr. hab. inż. Jana Kowalskiego 16")
+        == "Jana Kowalskiego 16"
+    )
+
+
+def test_truncate_pickup_street_drops_given_names_only_when_needed():
+    assert (
+        truncate_pickup_street("gen. Stanisława Franciszka Sosabowskiego 12")
+        == "Franciszka Sosabowskiego 12"
+    )
 
 
 def test_build_receiver_uses_home_address_without_pickup_point():
