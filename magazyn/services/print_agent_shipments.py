@@ -10,13 +10,305 @@ from .print_agent_config import calculate_cod_amount, is_cod_order
 
 MAX_PICKUP_STREET_LENGTH = 35
 
+# Przedrostki typu ulicy — zdejmowane tylko gdy calosc nie miesci sie w limicie.
+_STREET_TYPE_PREFIXES = frozenset(
+    {
+        "ul",
+        "al",
+        "pl",
+        "os",
+        "aleja",
+        "aleje",
+        "plac",
+        "osiedle",
+        "rondo",
+        "skwer",
+        "park",
+        "rynek",
+        "bulw",
+        "bulwar",
+    }
+)
+
+# Tytuly, stopnie i godnosci z poczatku polskich nazw ulic (TERYT ULIC + katalog ulic).
+# Porownanie bez wzgledu na wielkosc liter i koncowa kropke: "prof.", "Prof", "PROF.".
+_STREET_TITLE_TOKENS = frozenset(
+    {
+        "gen",
+        "plk",
+        "płk",
+        "pplk",
+        "ppłk",
+        "mjr",
+        "mjra",
+        "kpt",
+        "por",
+        "ppor",
+        "p.por",
+        "marsz",
+        "adm",
+        "kadm",
+        "kmdr",
+        "kmdra",
+        "rtm",
+        "rotm",
+        "hetm",
+        "kpr",
+        "plut",
+        "wachm",
+        "chor",
+        "pchor",
+        "sierz",
+        "sierż",
+        "hm",
+        "phm",
+        "dh",
+        "pil",
+        "bryg",
+        "dyw",
+        "dypl",
+        "broni",
+        "general",
+        "generał",
+        "generala",
+        "generała",
+        "generalow",
+        "generałów",
+        "pulkownik",
+        "pułkownik",
+        "pulkownika",
+        "pułkownika",
+        "podpulkownik",
+        "podpułkownik",
+        "podpulkownika",
+        "podpułkownika",
+        "major",
+        "majora",
+        "kapitan",
+        "kapitana",
+        "porucznik",
+        "porucznika",
+        "podporucznik",
+        "podporucznika",
+        "marszalek",
+        "marszałek",
+        "marszalka",
+        "marszałka",
+        "admiral",
+        "admirał",
+        "admirala",
+        "admirała",
+        "komandor",
+        "komandora",
+        "rotmistrz",
+        "rotmistrza",
+        "hetman",
+        "hetmana",
+        "prof",
+        "profesor",
+        "profesora",
+        "dr",
+        "dra",
+        "doktor",
+        "doktora",
+        "hab",
+        "inz",
+        "inż",
+        "inzynier",
+        "inżynier",
+        "inzyniera",
+        "inżyniera",
+        "mgr",
+        "doc",
+        "docent",
+        "docenta",
+        "med",
+        "n",
+        "ks",
+        "ksiadz",
+        "ksiądz",
+        "ksiedza",
+        "księdza",
+        "bp",
+        "bpa",
+        "biskup",
+        "biskupa",
+        "abp",
+        "abpa",
+        "arcybiskup",
+        "arcybiskupa",
+        "kard",
+        "kardynal",
+        "kardynał",
+        "kardynala",
+        "kardynała",
+        "kan",
+        "kanonik",
+        "kanonika",
+        "pral",
+        "prał",
+        "pralat",
+        "prałat",
+        "pralata",
+        "prałata",
+        "inf",
+        "infulat",
+        "infułat",
+        "infulata",
+        "infułata",
+        "prym",
+        "prymas",
+        "prymasa",
+        "o",
+        "ojciec",
+        "ojca",
+        "sw",
+        "św",
+        "swiety",
+        "święty",
+        "swietego",
+        "świętego",
+        "swieta",
+        "święta",
+        "swietej",
+        "świętej",
+        "swietych",
+        "świętych",
+        "bl",
+        "bł",
+        "blog",
+        "błog",
+        "blogoslawiony",
+        "błogosławiony",
+        "blogoslawionego",
+        "błogosławionego",
+        "blogoslawiona",
+        "błogosławiona",
+        "blogoslawionej",
+        "błogosławionej",
+        "hr",
+        "hrabia",
+        "hrabiego",
+        "hrabina",
+        "hrabiny",
+        "ksiaze",
+        "książę",
+        "ksiecia",
+        "księcia",
+        "ksiezna",
+        "księżna",
+        "ksieznej",
+        "księżnej",
+        "krol",
+        "król",
+        "krola",
+        "króla",
+        "krolowa",
+        "królowa",
+        "krolowej",
+        "królowej",
+        "prez",
+        "prezydent",
+        "prezydenta",
+        "im",
+        "imienia",
+        "brat",
+        "brata",
+        "siostra",
+        "siostry",
+    }
+)
+
+_HOUSE_NUMBER_RE = re.compile(
+    r"^(?P<name>.+?)\s+(?P<num>(?:\d+[A-Za-z]?(?:[/-]\d+[A-Za-z]?)?|b/?n|BN))"
+    r"(?P<rest>(?:\s*,)?(?:\s+(?:lok\.?|m\.?|mieszk\.?).*)?)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_street(street: str) -> str:
+    return re.sub(r"\s+", " ", (street or "").strip())
+
+
+def _fold_street_token(token: str) -> str:
+    return token.lower().rstrip(".")
+
+
+def _split_street_and_number(street: str) -> tuple[str, str]:
+    match = _HOUSE_NUMBER_RE.match(street)
+    if not match:
+        return street, ""
+    rest = match.group("rest") or ""
+    return match.group("name").strip(), (match.group("num") + rest).strip()
+
+
+def _join_street_and_number(name: str, number: str) -> str:
+    name = re.sub(r"\s+", " ", name).strip(" ,\"„”")
+    number = number.strip()
+    if name and number:
+        return f"{name} {number}"
+    return name or number
+
+
+def _strip_leading_tokens(tokens: List[str], allowed: frozenset[str]) -> List[str]:
+    remaining = list(tokens)
+    while remaining and _fold_street_token(remaining[0]) in allowed:
+        remaining.pop(0)
+    return remaining
+
+
+def _prefer_numbered_slash_side(street: str) -> str:
+    """Przy dwoch nazwach rozdzielonych '/' zostaw czlon z numerem budynku."""
+    if "/" not in street:
+        return street
+    left, right = (part.strip() for part in street.split("/", 1))
+    left_has_num = bool(re.search(r"\d", left))
+    right_has_num = bool(re.search(r"\d", right))
+    if left_has_num and not right_has_num:
+        return left
+    if right_has_num and not left_has_num:
+        return right
+    return street
+
 
 def truncate_pickup_street(street: str, *, max_length: int = MAX_PICKUP_STREET_LENGTH) -> str:
-    """Obetnij ulice punktu odbioru do limitu Allegro Shipment Management."""
-    normalized = (street or "").strip()
+    """Skroc ulice punktu odbioru do limitu Allegro, zachowujac numer budynku.
+
+    Allegro One przyjmuje najwyzej 35 znakow i wymaga numeru w polu street.
+    Zamiast ucinac koncowke, zdejmujemy przedrostki z przodu: typ ulicy
+    (ul., al.), tytuly (gen., prof. dr hab., ks., sw.) i dopiero potem
+    kolejne czlony nazwy. Krotkie adresy zostaja bez zmian.
+    """
+    normalized = _normalize_street(street)
     if len(normalized) <= max_length:
         return normalized
-    return normalized[:max_length].rstrip()
+
+    working = _prefer_numbered_slash_side(normalized)
+    if len(working) <= max_length:
+        return working
+
+    name, number = _split_street_and_number(working)
+    tokens = name.split() if name else working.split()
+    tokens = _strip_leading_tokens(tokens, _STREET_TYPE_PREFIXES)
+    tokens = _strip_leading_tokens(tokens, _STREET_TITLE_TOKENS)
+
+    candidate = _join_street_and_number(" ".join(tokens), number)
+    if len(candidate) <= max_length:
+        return candidate
+
+    while len(tokens) > 1 and len(_join_street_and_number(" ".join(tokens), number)) > max_length:
+        tokens.pop(0)
+
+    candidate = _join_street_and_number(" ".join(tokens), number)
+    if len(candidate) <= max_length:
+        return candidate
+
+    if number:
+        budget = max_length - len(number) - 1
+        if budget > 0 and tokens:
+            return _join_street_and_number(tokens[-1][-budget:], number)
+        return number[:max_length]
+    return candidate[-max_length:].lstrip()
 
 
 def shorten_product_name(full_name: str) -> str:
