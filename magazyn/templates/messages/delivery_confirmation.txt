@@ -5,16 +5,9 @@ RETRIEVER SHOP — Zamówienie dostarczone
 Zamówienie #{{ order_id }} zostało dostarczone.
 Mamy nadzieję, że produkty spełnią oczekiwania Twojego pupila!
 
-Jeśli możesz — wystaw proszę krótką opinię:
-• Google: https://search.google.com/local/writereview?placeid=ChIJY9XiFVYTD0cRYsHwKUQSRwc
-• Allegro: oceń zakup w Allegro (profil Retriever_Shop)
-• Sklep: https://retrievershop.pl/moje-konto/zamowienia/
+Jeśli możesz, oceń proszę zakup na Allegro.
 
-{% if order_page_url %}
-▶ Szczegóły zamówienia:
-{{ order_page_url }}
-{% endif %}
-Pytania? Odpowiedz na tę wiadomość lub zadzwoń 782 865 895.
+Pytania? Odpowiedz na tę wiadomość.
 
 Pozdrawiamy,
 Retriever Shop

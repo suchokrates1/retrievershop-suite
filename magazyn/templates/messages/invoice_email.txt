@@ -18,9 +18,6 @@ DANE DO FAKTURY:
 {% endif %}{% if invoice_data.nip %}NIP: {{ invoice_data.nip }}
 {% endif %}{% if invoice_data.name %}Imię i nazwisko: {{ invoice_data.name }}
 {% endif %}{% if invoice_data.address %}Adres: {{ invoice_data.address }}{% if invoice_data.postcode %}, {{ invoice_data.postcode }}{% endif %} {{ invoice_data.city }}
-{% endif %}{% endif %}{% if order_page_url %}
-▶ Status zamówienia:
-{{ order_page_url }}
-{% endif %}
+{% endif %}{% endif %}
 Pozdrawiamy,
 Retriever Shop
