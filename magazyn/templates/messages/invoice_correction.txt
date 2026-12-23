@@ -11,9 +11,6 @@ Przesyłka nie została odebrana i wróciła do nadawcy.{% if not refund_amount 
 Powód: {{ reason }}
 {% endif %}{% if refund_amount is not none %}
 Kwota zwrotu: {{ '%.2f'|format(refund_amount) }} zł
-{% endif %}{% if order_page_url %}
-▶ Szczegóły zamówienia:
-{{ order_page_url }}
 {% endif %}
 Pozdrawiamy,
 Retriever Shop

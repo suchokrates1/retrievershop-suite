@@ -12,9 +12,6 @@ PRZEWOŹNIK:
 {% endif %}{% if tracking_url %}
 ▶ Śledź przesyłkę:
 {{ tracking_url }}
-{% endif %}{% if order_page_url %}
-▶ Status zamówienia:
-{{ order_page_url }}
 {% endif %}
 Czas dostawy zależy od wybranej metody wysyłki.
 

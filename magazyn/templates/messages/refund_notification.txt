@@ -11,9 +11,6 @@ Powód: {{ reason }}
 ZWRÓCONE POZYCJE:
 {% for item in items -%}
 ▸ {{ item.name or item.get('name', 'Produkt') }} — {{ item.quantity or item.get('quantity', 1) }} szt.
-{% endfor %}{% endif %}{% if order_page_url %}
-▶ Szczegóły zamówienia:
-{{ order_page_url }}
-{% endif %}
+{% endfor %}{% endif %}
 Pozdrawiamy,
 Retriever Shop

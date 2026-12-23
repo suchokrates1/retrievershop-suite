@@ -17,9 +17,6 @@ Produkty: {{ '%.2f'|format(products_total) }} zł
 {% endif %}RAZEM:    {{ '%.2f'|format(order_total) }} zł
 ──────────────────────────────────────
 {% if delivery_method %}Dostawa: {{ delivery_method }}
-{% endif %}{% if order_page_url %}
-▶ Status zamówienia:
-{{ order_page_url }}
 {% endif %}
 Pozdrawiamy,
 Retriever Shop
