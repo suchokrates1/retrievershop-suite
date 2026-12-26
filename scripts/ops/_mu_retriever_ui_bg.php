@@ -11,7 +11,7 @@ add_action('wp_head', static function () {
     if (is_admin()) {
         return;
     }
-    $paw = 'https://retrievershop.pl/wp-content/uploads/2024/08/paw-pattern-2.svg';
+    $paw = 'https://retrievershop.pl/wp-content/uploads/2026/12/lapki-tlo.webp';
     echo '<style id="rs-ui-bg">
 :root{
   --rs-forest:#17383E;
@@ -19,7 +19,8 @@ add_action('wp_head', static function () {
   --rs-muted:#5A6B6B;
   --rs-surface:#FFFCFA;
   --rs-surface-alt:#EEF2F1;
-  --rs-accent:#C45C3E;
+  --rs-accent:#B04C30;
+  --rs-accent-on-dark:#F0A285;
   --rs-accent-deep:#9E4A32;
   --rs-on-dark:#FFFCFA;
   --rs-on-accent:#FFFCFA;
@@ -518,14 +519,14 @@ body.home .elementor-element-de4aaf6,
 body.home .elementor-element-3a2c791,
 body.home .elementor-element-8bbb2f0,
 body.home .elementor-element-b0a9791,
-body.home .elementor-element-rsfaqhd1,
-body.home .elementor-element-rsfaq001,
+body.home .elementor-element-d796670,
 body.home .elementor-element-rstrust1{
   background-color:var(--rs-surface-alt)!important;
 }
 body.home .elementor-element-7626a2c,
 body.home .elementor-element-5bfced7,
-body.home .elementor-element-d796670,
+body.home .elementor-element-rsfaqhd1,
+body.home .elementor-element-rsfaq001,
 body.home .elementor-element-rsblog1{
   background-color:var(--rs-surface)!important;
 }
@@ -637,6 +638,176 @@ body.home .elementor-element-ccde1c4 .elementor-widget-text-editor .elementor-wi
     margin:0 auto;
   }
 }
+
+/* ========== Homepage: jeden rytm sekcji ==========
+   Odstepy sekcji (72 / 56 / 48 px) sa w Elementorze; tu tylko zerujemy
+   wlasne marginesy blokow z shortcode, zeby sie do nich nie dodawaly. */
+/* Zapas w srodku karuzel miesci uniesiona karte i jej cien. */
+body.home .rs-home-rail{margin:-18px auto -34px}
+body.home .rs-home-rail__track{padding:18px 0 34px}
+body.home .rs-rev-rail__track{padding:18px 6px 34px}
+body.home .rs-rev-rail{margin:-8px 0 -16px}
+body.home .rs-trust-stats{margin:0 auto}
+body.home .rs-blog-teaser{padding:0}
+body.home .rs-faq__item:last-child{margin-bottom:0}
+.rs-nl .rs-nl__field{margin:0!important}
+body.home .elementor-element-967b250{color:var(--rs-muted)!important}
+body.home .elementor-element-967b250 p{color:inherit!important}
+body.home .elementor-element-967b250 p:last-child,
+body.home .elementor-element-3a2c791 .karta p:last-child{margin-bottom:0}
+body.home .elementor-595 h2.elementor-heading-title,
+body.home .rs-rev__title,
+body.home .rs-blog-teaser__title{
+  font-family:Poppins,sans-serif!important;
+  font-size:clamp(30px,3.4vw,40px)!important;
+  font-weight:700!important;
+  line-height:1.2!important;
+}
+body.home .elementor-595 .elementor-element-fea9231 .elementor-button,
+body.home .elementor-element-f950bb0 .rs-nl__submit{border-radius:25px!important}
+body.home .elementor-element-fea9231 .elementor-button-text{white-space:nowrap}
+
+/* Pasek z warunkami zakupu pod pierwszym ekranem */
+body.home .rs-usp{list-style:none;margin:0 auto;padding:18px 20px;max-width:1330px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 28px;font-family:Poppins,sans-serif;font-size:15px;line-height:1.4;color:var(--rs-ink)}
+body.home .rs-usp li{margin:0;text-align:center}
+body.home .rs-usp strong{display:block;font-size:17px}
+@media (max-width:689px){
+  body.home .rs-usp{grid-template-columns:minmax(0,1fr);padding:16px 23px}
+  body.home .rs-usp strong{display:inline;font-size:15px}
+}
+
+/* Karty: jeden efekt najechania i fokusu */
+body.home .elementor-element-3a2c791 a.karta.e-con,
+body.home .rs-home-card,
+body.home .rs-rev-card{
+  transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s ease,border-color .28s ease,background-color .28s ease!important;
+}
+body.home .elementor-element-3a2c791 a.karta.e-con{border-radius:14px;box-shadow:0 8px 24px rgba(26,51,51,.1)}
+body.home .elementor-element-3a2c791 .karta .ikona img,
+body.home .rs-home-card__img{transition:transform .5s cubic-bezier(.22,1,.36,1)!important}
+body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible),
+body.home .rs-home-card:is(:hover,:focus-visible),
+body.home .rs-rev-card:is(:hover,:focus-within){
+  transform:translateY(-5px) scale(1.02);
+  border-color:var(--rs-accent);
+  box-shadow:0 0 0 1px var(--rs-accent),0 12px 22px rgba(26,51,51,.2);
+  position:relative;
+  z-index:2;
+}
+body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible){background-color:#fff!important}
+body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible) :is(p,h2,h3,span,.elementor-widget-text-editor,.elementor-widget-container){color:var(--rs-accent)!important}
+body.home .elementor-element-3a2c791 .karta:is(:hover,:focus-visible) .ikona img,
+body.home .rs-home-card:is(:hover,:focus-visible) .rs-home-card__img{transform:scale(1.07)}
+body.home .rs-home-card:is(:hover,:focus-visible) .rs-home-card__title{color:var(--rs-accent)}
+body.home .rs-home-rail__track.is-dragging .rs-home-card,
+body.home .rs-rev-rail__track.is-dragging .rs-rev-card{transform:none}
+@media (prefers-reduced-motion:reduce){
+  body.home .karta.e-con.e-con,
+  body.home .rs-home-card,
+  body.home .rs-rev-card,
+  body.home .karta .ikona img,
+  body.home .rs-home-card__img{transform:none!important;transition:none!important}
+}
+
+/* Przyciski: jeden efekt najechania, fokusu i wcisniecia */
+body.home .elementor-button,
+body.home .rs-nl__submit,
+body.home .cookie-notification button{
+  transition:transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s ease,background-color .22s ease,color .22s ease,border-color .22s ease!important;
+}
+body.home .elementor-595 .elementor-element .elementor-button:is(:hover,:focus-visible),
+body.home .elementor-element-f950bb0 .rs-nl__submit:is(:hover,:focus-visible):not(:disabled),
+body.home .cookie-notification button:is(:hover,:focus-visible){
+  background-color:#8A3820!important;
+  color:var(--rs-on-accent)!important;
+  transform:translateY(-3px) scale(1.03);
+  box-shadow:0 10px 22px rgba(10,28,31,.38)!important;
+}
+body.home .elementor-595 .elementor-element.elementor-element-a7c3e02 .elementor-button:is(:hover,:focus-visible){
+  background-color:var(--rs-on-dark)!important;
+  border-color:var(--rs-on-dark)!important;
+  color:#17383E!important;
+}
+body.home .elementor-595 .elementor-element .elementor-button:active,
+body.home .elementor-element-f950bb0 .rs-nl__submit:active:not(:disabled),
+body.home .cookie-notification button:active{
+  transform:translateY(0) scale(.98);
+  box-shadow:0 3px 8px rgba(10,28,31,.3)!important;
+}
+@media (prefers-reduced-motion:reduce){
+  body.home .elementor-595 .elementor-element .elementor-button.elementor-button,
+  body.home .elementor-element-f950bb0 .rs-nl .rs-nl__submit.rs-nl__submit,
+  body.home .cookie-notification button{transform:none!important;transition:none!important}
+}
+
+/* Opis kategorii lezy na ciemnym naglowku */
+.hero-section[data-type="type-2"] .page-description,
+.hero-section[data-type="type-2"] .page-description p{color:rgba(255,252,250,.88)!important}
+
+/* Menu na telefonie: jasny koral na ciemnym tle */
+#offcanvas .mobile-menu{--theme-link-hover-color:var(--rs-accent-on-dark);--theme-link-active-color:var(--rs-accent-on-dark)}
+
+/* Wpis: tytul lezy na zdjeciu, wiec zdjecie jest przyciemnione */
+body.single-post .hero-section[data-type="type-2"]>figure::after{content:"";position:absolute;inset:0;background:rgba(23,56,62,.74)}
+
+/* Kafle bloga na stronie glownej: ten sam ruch co pozostale karty */
+body.home .rs-metro__item{transition:transform .3s cubic-bezier(.22,1,.36,1),box-shadow .3s ease}
+body.home .rs-metro__item:is(:hover,:focus-visible){transform:translateY(-4px);box-shadow:0 18px 36px rgba(23,56,62,.24)}
+body.home .rs-metro__item:focus-visible{outline:2px solid var(--rs-accent);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){body.home .rs-metro__item,body.home .rs-metro__bg{transition:none!important;transform:none!important}}
+
+/* Ramka rabatu: h2 w strukturze, mniejszy w wygladzie */
+body.home .elementor-595 .elementor-element-9f5774c h2.elementor-heading-title{font-size:25px!important}
+
+/* Stopka: czytelne naglowki, wygodne linki, ciemny dolny pasek */
+.ct-footer h3{font-size:20px;line-height:1.35;color:var(--rs-on-dark)!important;margin:0 0 14px}
+.ct-footer .rs-footer-links{list-style:none;margin:0;padding:0}
+.ct-footer .rs-footer-links a,
+.ct-footer .wc-block-product-categories-list-item a{display:inline-block;padding:6px 0;line-height:1.4;color:var(--rs-on-dark);text-decoration:none}
+.ct-footer .wc-block-product-categories-list-item,
+.ct-footer .rs-footer-links li{margin:0}
+.wbte-ewb-footer-link{background:var(--rs-forest);padding:14px 20px}
+.wbte-ewb-footer-link a{display:inline-block;padding:10px 4px;color:var(--rs-on-dark);text-decoration:underline}
+.wbte-ewb-footer-link a:hover{color:var(--rs-accent-on-dark)}
+.wbte-ewb-footer-link a:focus-visible{outline:2px solid var(--rs-on-dark);outline-offset:2px}
+
+@media (max-width:689.98px){.ct-footer .rs-footer-contact{text-align:left}}
+
+/* Menu Produkty: dwie kolumny, tuz pod przyciskiem (przycisk ma 40 px i lezy w polowie paska) */
+#header [data-device="desktop"] .menu>li.menu-item-has-children>.sub-menu{
+  top:calc(50% + 20px)!important;margin-top:0!important;
+  display:grid;grid-auto-flow:column;grid-template-rows:repeat(5,auto);grid-template-columns:1fr 1fr;gap:2px 8px;
+  width:470px;padding:14px;background:var(--rs-forest);
+  border-radius:0 14px 14px 14px;box-shadow:0 22px 44px rgba(16,41,46,.32);
+}
+#header [data-device="desktop"] .menu>li>.sub-menu>li{border:0!important;margin:0!important;padding:0!important}
+#header [data-device="desktop"] .menu>li>.sub-menu>li::before,
+#header [data-device="desktop"] .menu>li>.sub-menu>li::after{display:none!important}
+#header [data-device="desktop"] .menu>li>.sub-menu>li>a{
+  margin:0!important;padding:11px 14px!important;border:0!important;border-radius:8px;
+  font-size:15px;line-height:1.4;white-space:nowrap;color:var(--rs-on-dark);
+}
+#header [data-device="desktop"] .menu>li>.sub-menu>li>a:is(:hover,:focus-visible){background:var(--rs-accent);color:var(--rs-on-dark)}
+
+/* Ikony naglowka na telefonie: pole dotyku 44 px */
+@media (max-width:999.98px){
+  #header [data-device="mobile"] :is(.ct-header-account,.ct-header-cart,.ct-header-search,.ct-header-trigger){margin:0!important}
+  #header [data-device="mobile"] :is(a.ct-header-account,.ct-header-account>a,.ct-header-cart>a,button.ct-header-search,button.ct-header-trigger){min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  #header [data-device="mobile"] [data-items]{--items-gap:0px;gap:0}
+}
+
+/* Koral jest za ciemny na lesnej zieleni: fokus, najechanie i aktywna pozycja menu */
+.ct-footer a:focus-visible,
+#offcanvas a:focus-visible,
+#offcanvas button:focus-visible,
+body.home .elementor-element-09dd176 a:focus-visible,
+body.home .elementor-element-ae456a8 a:focus-visible,
+body.home .elementor-element-f950bb0 button:focus-visible,
+body.home .elementor-element-f950bb0 input:focus{outline-color:var(--rs-on-dark)!important}
+.hero-section .page-description a,
+.ct-footer a:hover,
+#offcanvas .mobile-menu .current-menu-item>a,
+#offcanvas .mobile-menu a:hover{color:var(--rs-accent-on-dark)!important}
 
 /* Woo / shop contrast: cart, checkout, filters, PDP */
 .woocommerce-cart .cart_totals .checkout-button,

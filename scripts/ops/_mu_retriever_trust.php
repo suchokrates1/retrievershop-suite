@@ -140,11 +140,15 @@ html[data-color-mode="dark"] .rs-ship-banner strong,body.wp-dark-mode-active .rs
 .rs-faq__item{border:1px solid rgba(26,51,51,.12);border-radius:8px;background:#fff;margin:0 0 8px;padding:0 14px}
 .rs-faq__item summary{cursor:pointer;font-weight:600;padding:12px 0;color:var(--rs-ink,#1A3333);list-style:none}
 .rs-faq__item summary::-webkit-details-marker{display:none}
+.rs-faq__item summary{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:48px}
+.rs-faq__item{overflow:hidden;transition:border-color .25s ease,box-shadow .25s ease}
+.rs-faq__item[open]:not(.is-closing){border-color:rgba(176,76,48,.45);box-shadow:0 8px 22px rgba(23,56,62,.08)}
+.rs-faq__item summary::after{content:"";flex:0 0 auto;width:16px;height:16px;background:linear-gradient(currentColor,currentColor) center/16px 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 16px no-repeat;color:var(--rs-accent,#B04C30);transition:transform .32s ease,background-size .32s ease}
+.rs-faq__item[open]:not(.is-closing) summary::after{background-size:16px 2px,2px 0;transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){.rs-faq__item,.rs-faq__item summary::after{transition:none}}
+.rs-faq__item summary:focus-visible{outline:2px solid var(--rs-accent,#B04C30);outline-offset:3px;border-radius:6px}
 .rs-faq__a{padding:0 0 12px;color:var(--rs-muted,#5A6B6B);font-size:14px;line-height:1.5}
 .rs-related-note{font-size:13px;color:var(--rs-muted,#5A6B6B);margin:0 0 10px}
-.rs-footer-trust{padding:16px 0;border-top:1px solid rgba(26,51,51,.12);font-size:14px}
-.rs-footer-trust-links{display:flex;flex-wrap:wrap;gap:10px 18px;list-style:none;margin:0;padding:0}
-.rs-footer-trust-links a{color:var(--rs-ink,#1A3333);text-decoration:underline}
 .rs-woo-lead{margin:0 0 16px;padding:12px 14px;background:var(--rs-surface-alt,#EEF2F1);border-radius:8px;color:var(--rs-ink,#1A3333);font-size:15px;line-height:1.5}
 .rs-woo-lead p{margin:0}
 .rs-trust-stats{margin:8px auto 28px;max-width:1100px;padding:0 20px}
@@ -155,7 +159,7 @@ html[data-color-mode="dark"] .rs-ship-banner strong,body.wp-dark-mode-active .rs
 .rs-trust-stats__note{margin:12px 0 0;font-size:12px;color:var(--rs-muted,#5A6B6B);text-align:center}
 .rs-trust-stats__note a{color:var(--rs-accent,#C45C3E)}
 @media (max-width:900px){.rs-trust-stats__grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:480px){.rs-trust-stats__grid{grid-template-columns:1fr}.rs-trust-stat{min-height:110px}}
+@media (max-width:480px){.rs-trust-stats{padding:0 6px}.rs-trust-stats__grid{gap:10px}.rs-trust-stat{min-height:110px;padding:16px 8px}}
 .rs-sticky-contact{display:none}
 @media (max-width:781px){
 body{padding-bottom:64px}
@@ -360,14 +364,38 @@ add_filter('the_content', function ($content) {
     return $content;
 }, 30);
 
-/** Footer trust links strip. */
+/** FAQ: plynne rozwijanie. Bez JS i przy ograniczonym ruchu dziala zwykle <details>. */
 add_action('wp_footer', function () {
-    $html = get_option('rs_footer_trust_html');
-    if (!$html || is_admin()) {
+    if (is_admin()) {
         return;
     }
-    echo '<div class="ct-container rs-footer-trust"><nav aria-label="Informacje sklepu">' . $html . '</nav></div>';
-}, 5);
+    echo '<script id="rs-faq-js">
+document.querySelectorAll(".rs-faq__item").forEach(function(d){
+  var s=d.querySelector("summary"), a=null;
+  if(!s || !d.animate) return;
+  s.addEventListener("click", function(e){
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    e.preventDefault();
+    var opening=!d.open || d.classList.contains("is-closing");
+    var from=d.offsetHeight;
+    if(a) a.cancel();
+    d.classList.toggle("is-closing", !opening);
+    if(opening) d.open=true;
+    var border=d.offsetHeight-d.clientHeight;
+    var to=opening ? d.offsetHeight : s.offsetHeight+border;
+    var run=a=d.animate({height:[from+"px", to+"px"]}, {duration:320, easing:"cubic-bezier(.22,1,.36,1)"});
+    run.onfinish=function(){
+      if(a!==run) return;
+      a=null;
+      if(!opening) d.open=false;
+      d.classList.remove("is-closing");
+    };
+  });
+});
+</script>';
+}, 30);
+
+/* Linki informacyjne sa w stopce Blocksy (widzet block-25), bez osobnego jasnego paska. */
 
 /** Page hero title clearance under sticky header */
 add_action('wp_head', function () {
