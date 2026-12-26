@@ -113,7 +113,7 @@ def test_sales_page_shows_unknown_for_unmatched_order(app_mod, client, login):
     html = resp.get_data(as_text=True)
     assert "Unknown" in html
 
-def test_consume_order_stock_parses_name_for_match(app_mod):
+def test_consume_order_stock_does_not_deduct_by_name_alone(app_mod):
     import importlib
     services = importlib.import_module("magazyn.services")
     importlib.reload(services)
@@ -142,11 +142,10 @@ def test_consume_order_stock_parses_name_for_match(app_mod):
             .filter_by(product_id=pid, size="M")
             .one()
         )
-        assert ps.quantity == 1
+        assert ps.quantity == 2
         sale = db.query(Sale).first()
-        assert sale.product_id == pid
-        assert sale.size == "M"
-        assert sale.quantity == 1
+        assert sale.product_id != pid
+        assert db.get(Product, sale.product_id).name == "Unknown"
 
 
 def test_consume_order_stock_records_sale_price(app_mod, client, login):
@@ -158,7 +157,7 @@ def test_consume_order_stock_records_sale_price(app_mod, client, login):
         prod = Product(name="Priced", color="Orange")
         db.add(prod)
         db.flush()
-        db.add(ProductSize(product_id=prod.id, size="M", quantity=1))
+        db.add(ProductSize(product_id=prod.id, size="M", quantity=1, barcode="5901234123457"))
         pid = prod.id
 
     app_mod.record_purchase(pid, "M", 1, 10.0)
@@ -167,6 +166,7 @@ def test_consume_order_stock_records_sale_price(app_mod, client, login):
         [
             {
                 "name": "Priced",
+                "ean": "5901234123457",
                 "quantity": 1,
                 "attributes": [{"name": "size", "value": "M"}],
                 "price_brutto": 50.0,

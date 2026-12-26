@@ -14,6 +14,7 @@ from .models.allegro import AllegroOffer
 from .models.products import Product, ProductSize
 from .db import get_session
 from .parsing import parse_offer_title, normalize_color
+from .services.offer_catalog import refresh_offers_catalog
 from .services.order_sync import match_product_to_warehouse
 from .env_tokens import clear_allegro_tokens, empty_allegro_token_values, update_allegro_tokens
 from .metrics import ALLEGRO_SYNC_ERRORS_TOTAL
@@ -236,20 +237,10 @@ def sync_offers():
 
                 title = offer.get("name") or offer.get("title", "")
                 
-                # Try to match by EAN first (most reliable)
+                # Tytul daje tylko podpowiedz powiazania. Kod EAN nie wystepuje
+                # na liscie ofert - pobiera go refresh_offers_catalog() nizej.
                 product_size = None
-                offer_ean = offer.get("ean", "").strip() or None
-                if offer_ean:
-                    product_size = (
-                        session.query(ProductSize)
-                        .filter(ProductSize.barcode == offer_ean)
-                        .first()
-                    )
-                    if product_size:
-                        logger.debug(f"Matched offer {offer.get('id')} by EAN {offer_ean}")
-                
-                # If no EAN match, try by name/color/size
-                if not product_size:
+                if title:
                     name, color, size = parse_offer_title(title)
                     color = normalize_color(color)
                     normalized_offer_color_key = _normalize_color_key(color)
@@ -320,7 +311,7 @@ def sync_offers():
                     offer_id=offer_id,
                     title=title,
                     price=price,
-                    offer_ean=offer_ean,
+                    offer_ean=None,
                     publication_status=publication_status,
                     product_id=product_id,
                     product_size_id=product_size_id,
@@ -354,6 +345,12 @@ def sync_offers():
         
         session.flush()
         trend_report = allegro_prices.generate_trend_report(session)
+
+    try:
+        catalog_stats = refresh_offers_catalog()
+        logger.info("Kody ofert z katalogu Allegro: %s", catalog_stats)
+    except Exception:
+        logger.exception("Nie odswiezono kodow ofert z katalogu Allegro")
 
     if trend_report:
         logger.info("Generated Allegro price trend report with %d entries", len(trend_report))

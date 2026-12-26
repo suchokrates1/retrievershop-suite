@@ -16,6 +16,7 @@ from sqlalchemy import desc
 
 from ..db import get_session
 from ..domain.inventory import FULFILLMENT_STATUSES
+from ..domain.product_codes import find_size_by_code
 from ..models.orders import OrderProduct, OrderStatusLog
 from ..models.products import ProductSize, Sale
 
@@ -140,7 +141,7 @@ def _expected_quantities(db, products: List[OrderProduct]) -> Dict[SizeKey, int]
         if product.product_size_id:
             size_row = db.query(ProductSize).filter(ProductSize.id == product.product_size_id).first()
         if size_row is None and product.ean:
-            size_row = db.query(ProductSize).filter(ProductSize.barcode == product.ean).first()
+            size_row = find_size_by_code(db, product.ean)
         if size_row is None:
             continue
         key = (size_row.product_id, size_row.size or "")

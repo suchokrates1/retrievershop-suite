@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, MutableMapping
 
-from ..domain.inventory import get_product_sizes
+from ..domain.inventory import get_extra_codes, get_product_sizes
 from .product_matching import _fuzzy_match_product, _match_by_tiptop_sku
 
 
@@ -12,10 +12,15 @@ def match_invoice_rows(
     rows: list[MutableMapping],
     *,
     product_sizes_provider: Callable = get_product_sizes,
+    extra_codes_provider: Callable = get_extra_codes,
 ) -> tuple[list[MutableMapping], list]:
     """Dopasuj wiersze faktury po EAN, SKU TipTop, a na koncu fuzzy matchingiem."""
     product_sizes = product_sizes_provider()
     barcode_map = {product_size.barcode: product_size for product_size in product_sizes if product_size.barcode}
+    by_id = {product_size.ps_id: product_size for product_size in product_sizes}
+    for code, size_id in extra_codes_provider().items():
+        if size_id in by_id:
+            barcode_map.setdefault(code, by_id[size_id])
 
     for row in rows:
         _match_invoice_row(row, product_sizes, barcode_map)

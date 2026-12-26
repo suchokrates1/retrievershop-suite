@@ -24,6 +24,13 @@ class AllegroOffer(Base):
         ForeignKey("product_sizes.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Dane z katalogu Allegro (``ean`` wyzej tez pochodzi stamtad).
+    catalog_product_id = Column(String, nullable=True)
+    catalog_synced_at = Column(String, nullable=True)
+    # Skad pochodzi powiazanie z rozmiarem (patrz domain/offer_mapping.py).
+    # Bez ``mapping_confirmed_at`` jest tylko podpowiedzia i nie zdejmuje stanu.
+    mapping_source = Column(String(16), nullable=True)
+    mapping_confirmed_at = Column(String, nullable=True)
     synced_at = Column(String)
     publication_status = Column(String, default="ACTIVE")
     description_html = Column(Text, nullable=True)

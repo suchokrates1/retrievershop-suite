@@ -19,6 +19,7 @@ from ..constants import (
 )
 from ..db import get_session
 from ..models.products import Product, ProductSize, PurchaseBatch
+from .product_codes import find_size_by_code, learn_code
 from .products import _clean_barcode, _to_decimal, _to_int, validate_ean
 
 logger = logging.getLogger(__name__)
@@ -720,11 +721,7 @@ def _import_invoice_df(
             ps = None
             product = None
             if barcode:
-                ps = (
-                    db.query(ProductSize)
-                    .filter_by(barcode=str(barcode))
-                    .first()
-                )
+                ps = find_size_by_code(db, barcode)
                 if ps:
                     product = ps.product
                     size = ps.size
@@ -798,7 +795,8 @@ def _import_invoice_df(
                 )
                 db.add(ps)
             elif barcode and not ps.barcode:
-                ps.barcode = barcode
+                # Rozmiar znaleziony po nazwie: kolejnych kodow nie dopisujemy.
+                learn_code(db, ps, barcode, source="invoice")
 
             # Sprawdz czy taki batch juz istnieje (ochrona przed duplikatami)
             existing_batch = (

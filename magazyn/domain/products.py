@@ -340,7 +340,12 @@ def get_product_details(
 
 def find_by_barcode(barcode: str) -> Optional[dict]:
     """Return product information for the given barcode."""
+    from .product_codes import find_size_by_code
+
     with get_session() as db:
+        found = find_size_by_code(db, barcode)
+        if found is None:
+            return None
         row = (
             db.query(
                 Product.category,
@@ -351,7 +356,7 @@ def find_by_barcode(barcode: str) -> Optional[dict]:
                 ProductSize.id
             )
             .join(ProductSize)
-            .filter(ProductSize.barcode == barcode)
+            .filter(ProductSize.id == found.id)
             .first()
         )
         if row:

@@ -10,6 +10,7 @@ from sqlalchemy import desc
 
 from .. import allegro_api
 from ..db import get_session
+from ..domain.product_codes import find_size_by_code
 from ..models.orders import Order, OrderStatusLog
 from ..models.products import ProductSize, Sale
 from ..settings_store import settings_store
@@ -69,9 +70,7 @@ def _restore_stock_for_order(db, order: Order) -> list[str]:
                 ProductSize.id == op.product_size_id
             ).first()
         if not product_size and op.ean:
-            product_size = db.query(ProductSize).filter(
-                ProductSize.barcode == op.ean
-            ).first()
+            product_size = find_size_by_code(db, op.ean)
         if not product_size:
             logger.warning(
                 "Anulowanie %s: brak ProductSize dla pozycji %s",

@@ -11,6 +11,12 @@ from ..constants import ALL_SIZES, SIZED_SIZES, UNIWERSALNY
 from ..db import TWOPLACES, consume_stock, get_session, record_purchase, record_sale
 from ..models.products import Product, ProductSize
 from ..parsing import parse_product_info
+from .offer_mapping import (
+    MATCH_MANUAL,
+    TRUSTED_MATCHES,
+    resolve_item,
+)
+from .product_codes import extra_codes, find_size_by_code
 from .products import _clean_barcode, _to_decimal, _to_int
 
 logger = logging.getLogger(__name__)
@@ -113,12 +119,21 @@ def get_product_sizes():
         )
 
 
+def get_extra_codes() -> dict[str, int]:
+    """Dodatkowe kody kreskowe: kod -> id rozmiaru."""
+    with get_session() as db:
+        return extra_codes(db)
+
+
 def get_product_size_by_barcode(barcode: str):
     """Find ProductSize by EAN/barcode."""
     if not barcode:
         return None
     with get_session() as db:
-        ps = (
+        found = find_size_by_code(db, barcode)
+        if found is None:
+            return None
+        return (
             db.query(
                 ProductSize.id.label("ps_id"),
                 Product.id.label("product_id"),
@@ -128,10 +143,9 @@ def get_product_size_by_barcode(barcode: str):
                 ProductSize.barcode,
             )
             .join(Product, ProductSize.product_id == Product.id)
-            .filter(ProductSize.barcode == barcode)
+            .filter(ProductSize.id == found.id)
             .first()
         )
-        return ps
 
 
 def import_from_dataframe(df: pd.DataFrame):
@@ -197,6 +211,9 @@ def consume_order_stock(products: List[dict], order_id: str | None = None):
     zeby powiazac powstale rekordy sprzedazy z konkretnym zamowieniem
     (realny koszt zakupu FIFO na stronie zamowienia + poprawny zwrot do
     oryginalnej partii).
+
+    Rozmiar bierze z pewnego dopasowania pozycji (``match_source``) albo z
+    ``resolve_item``. Sam tytul nie wystarcza: taka pozycja konczy sie alertem.
     """
     from .order_platform import is_woo_order
 
@@ -263,28 +280,10 @@ def consume_order_stock(products: List[dict], order_id: str | None = None):
 
         with get_session() as db:
             ps = None
-            if item.get("product_size_id"):
-                # Powiazanie pozycji zamowienia (takze poprawione recznie)
-                # jest wazniejsze niz ponowne zgadywanie po nazwie.
+            if item.get("product_size_id") and item.get("match_source") in TRUSTED_MATCHES:
                 ps = db.get(ProductSize, item["product_size_id"])
-            if not ps and barcode:
-                ps = (
-                    db.query(ProductSize)
-                    .filter_by(barcode=barcode)
-                    .first()
-                )
-            if not ps and name:
-                from ..services.order_sync import (
-                    match_offer_link,
-                    match_product_to_warehouse,
-                )
-
-                ps = match_product_to_warehouse(
-                    db, name, color or "", size or ""
-                ) or match_offer_link(db, item.get("auction_id"), item.get("name") or "")
-                if ps and barcode and not ps.barcode:
-                    ps.barcode = barcode
-                    db.commit()
+            if not ps:
+                ps = resolve_item(db, item).product_size
 
             if ps:
                 consume_stock(
@@ -335,7 +334,7 @@ def _alert_unmatched(order_id: str | None, names: List[str]) -> None:
         send_messenger(
             f"[STAN NIE ZDJETY] Zamowienie {order_id or '-'}\n"
             f"Nie rozpoznano produktu: {', '.join(names)}\n"
-            "Zdejmij te sztuki ze stanu recznie."
+            "Zdejmij te sztuki ze stanu recznie i oznacz na ekranie Potwierdzanie ofert."
         )
     except Exception:
         logger.exception("Nie wyslano alertu o niezdjetym stanie dla %s", order_id)
@@ -344,6 +343,36 @@ def _alert_unmatched(order_id: str | None, names: List[str]) -> None:
 FULFILLMENT_STATUSES = frozenset(
     {"spakowano", "wyslano", "w_transporcie", "w_punkcie", "dostarczono"}
 )
+
+
+def _refresh_item_match(db, row) -> None:
+    """Dopasuj pozycje od nowa tuz przed zdjeciem stanu.
+
+    Rozmiar zapisany przy pobraniu zamowienia mogl pochodzic z tytulu albo
+    oferte potwierdzono pozniej z innym rozmiarem. Reczna zmiana zostaje.
+    """
+    if row.match_source == MATCH_MANUAL and row.product_size_id:
+        return
+    if row.match_source is None and _is_legacy_manual_edit(db, row):
+        row.match_source = MATCH_MANUAL
+        return
+    match = resolve_item(
+        db,
+        {"auction_id": row.auction_id, "sku": row.sku, "ean": row.ean, "name": row.name},
+    )
+    row.product_size_id = match.product_size.id if match.product_size else None
+    row.match_source = match.source
+
+
+def _is_legacy_manual_edit(db, row) -> bool:
+    """Zamiana wariantu sprzed ``match_source`` wpisywala nazwe z magazynu."""
+    if not row.product_size_id or not row.order or not row.order.items_locally_edited:
+        return False
+    ps = db.get(ProductSize, row.product_size_id)
+    if ps is None or ps.product is None:
+        return False
+    parts = [ps.product.name, ps.product.color, ps.size]
+    return (row.name or "") == " ".join(part for part in parts if part)
 
 
 def ensure_fulfilled_order_sale(order_id: str) -> bool:
@@ -366,6 +395,8 @@ def ensure_fulfilled_order_sale(order_id: str) -> bool:
         if int(sold or 0) > 0:
             return False
         rows = db.query(OrderProduct).filter(OrderProduct.order_id == order_id).all()
+        for row in rows:
+            _refresh_item_match(db, row)
         payload = [
             {
                 "quantity": row.quantity,
@@ -374,6 +405,7 @@ def ensure_fulfilled_order_sale(order_id: str) -> bool:
                 "name": row.name,
                 "price_brutto": row.price_brutto,
                 "product_size_id": row.product_size_id,
+                "match_source": row.match_source,
                 "auction_id": row.auction_id,
             }
             for row in rows
