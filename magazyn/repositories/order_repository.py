@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from sqlalchemy import desc, func, or_
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
+from ..domain.order_status_query import latest_status_log_ids
 from ..models.orders import Order, OrderProduct, OrderStatusLog
 from ..models.returns import Return
 from ..status_config import STATUS_FILTER_GROUPS
@@ -42,7 +43,7 @@ class OrderRepository:
         return (
             self.db.query(OrderStatusLog)
             .filter(OrderStatusLog.order_id == order_id)
-            .order_by(desc(OrderStatusLog.timestamp))
+            .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
             .first()
         )
 
@@ -103,22 +104,9 @@ class OrderRepository:
         if not status_filter or status_filter == "all":
             return query
 
-        latest_status_subq = (
-            self.db.query(
-                OrderStatusLog.order_id,
-                func.max(OrderStatusLog.timestamp).label("max_ts"),
-            )
-            .group_by(OrderStatusLog.order_id)
-            .subquery()
-        )
         query = query.join(
-            latest_status_subq,
-            Order.order_id == latest_status_subq.c.order_id,
-        ).join(
-            OrderStatusLog,
-            (OrderStatusLog.order_id == latest_status_subq.c.order_id)
-            & (OrderStatusLog.timestamp == latest_status_subq.c.max_ts),
-        )
+            OrderStatusLog, OrderStatusLog.order_id == Order.order_id
+        ).filter(OrderStatusLog.id.in_(latest_status_log_ids()))
 
         if status_filter in STATUS_FILTER_GROUPS:
             return query.filter(OrderStatusLog.status.in_(STATUS_FILTER_GROUPS[status_filter]))

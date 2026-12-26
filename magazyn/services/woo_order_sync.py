@@ -75,7 +75,7 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
             latest = (
                 db.query(OrderStatusLog)
                 .filter(OrderStatusLog.order_id == existing.order_id)
-                .order_by(desc(OrderStatusLog.timestamp))
+                .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
                 .first()
             )
             # Nie wskrzeszaj zamowien anulowanych w magazynie (stare processing z Woo)

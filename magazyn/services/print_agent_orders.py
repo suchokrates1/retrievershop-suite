@@ -44,7 +44,7 @@ def collect_printable_orders(
             latest = (
                 db.query(OrderStatusLog)
                 .filter(OrderStatusLog.order_id == order.order_id)
-                .order_by(desc(OrderStatusLog.timestamp))
+                .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
                 .first()
             )
             current_status = latest.status if latest else "pobrano"

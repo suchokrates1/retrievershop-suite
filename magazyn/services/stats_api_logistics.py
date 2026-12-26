@@ -68,7 +68,7 @@ def stats_logistics():
                     OrderStatusLog.timestamp >= start_dt,
                     OrderStatusLog.timestamp < end_dt,
                 )
-                .order_by(OrderStatusLog.timestamp.asc())
+                .order_by(OrderStatusLog.timestamp.asc(), OrderStatusLog.id.asc())
                 .all()
             )
 

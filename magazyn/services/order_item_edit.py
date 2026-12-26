@@ -42,7 +42,7 @@ def _current_order_status(db, order_id: str) -> str:
     last = (
         db.query(OrderStatusLog)
         .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp))
+        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
         .first()
     )
     return last.status if last else "pobrano"
