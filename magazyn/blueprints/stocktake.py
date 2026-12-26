@@ -28,6 +28,7 @@ from ..db import get_session
 from ..auth import login_required
 from ..models.products import ProductSize
 from ..models.stocktakes import Stocktake, StocktakeItem
+from ..services import stocktake as stocktake_service
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,9 @@ def stocktake_list():
         for st in stocktakes:
             total_items = len(st.items)
             discrepancies = sum(
-                1 for item in st.items if item.scanned_qty != item.expected_qty
+                1
+                for item in st.items
+                if item.scanned_qty and item.scanned_qty != item.expected_qty
             )
             items.append({
                 "id": st.id,
@@ -59,7 +62,8 @@ def stocktake_list():
                 "discrepancies": discrepancies,
                 "notes": st.notes,
             })
-    return render_template("stocktake_list.html", stocktakes=items)
+        active = next((i for i in items if i["status"] == "in_progress"), None)
+    return render_template("stocktake_list.html", stocktakes=items, active=active)
 
 
 @bp.route("/stocktake/new", methods=["POST"])
@@ -75,8 +79,17 @@ def stocktake_new():
             .first()
         )
         if active:
-            flash("Istnieje juz aktywny remanent. Zakoncz go przed rozpoczeciem nowego.", "warning")
-            return redirect(url_for("stocktake.stocktake_scan", stocktake_id=active.id))
+            # Nigdy nie wracaj po cichu do starego remanentu - nowe skany
+            # doliczylyby sie do dawnych.
+            if request.form.get("abandon", type=int) != active.id:
+                flash(
+                    f"Remanent #{active.id} jest nadal otwarty. "
+                    "Kontynuuj go albo porzuc i zacznij nowy.",
+                    "warning",
+                )
+                return redirect(url_for("stocktake.stocktake_list"))
+            active.status = "cancelled"
+            active.finished_at = datetime.now()
 
         st = Stocktake(
             status="in_progress",
@@ -122,9 +135,15 @@ def stocktake_scan(stocktake_id):
         total_products = len(st.items)
         scanned_products = sum(1 for item in st.items if item.scanned_qty > 0)
         total_scanned = sum(item.scanned_qty for item in st.items)
+        unknown = stocktake_service.unknown_scans(db, stocktake_id)
+        products = stocktake_service.countable_products(db)
+        started_at = st.started_at
 
     return render_template(
         "stocktake_scan.html",
+        unknown_scans=unknown,
+        products=products,
+        started_at=started_at,
         stocktake_id=stocktake_id,
         total_products=total_products,
         scanned_products=scanned_products,
@@ -157,88 +176,100 @@ def stocktake_barcode_scan(stocktake_id):
         )
         if not ps:
             logger.info("[STOCKTAKE_SCAN] id=%s EAN: %s -> Nie znaleziono", stocktake_id, barcode)
+            stocktake_service.record_scan(
+                db, stocktake_id, barcode, user_id=session.get("user_id")
+            )
             return jsonify({
                 "error": f"Nie znaleziono produktu o kodzie {barcode}"
             }), 404
 
-        product = ps.product
+        return _count_product(db, stocktake_id, ps, barcode)
 
-        # Znajdz lub stworz pozycje remanentu
-        item = (
-            db.query(StocktakeItem)
-            .filter_by(stocktake_id=stocktake_id, product_size_id=ps.id)
-            .first()
-        )
-        if not item:
-            # Produkt bez kodu w momencie startu remanentu - dodaj
-            item = StocktakeItem(
-                stocktake_id=stocktake_id,
-                product_size_id=ps.id,
-                expected_qty=ps.quantity,
-                scanned_qty=0,
-            )
-            db.add(item)
-            db.flush()
 
-        item.scanned_qty += 1
-        item.scanned_at = datetime.now()
-        db.flush()
+@bp.route("/stocktake/<int:stocktake_id>/manual_add", methods=["POST"])
+@login_required
+def stocktake_manual_add(stocktake_id):
+    """Dolicz sztuke bez skanowania (brak kodu na opakowaniu)."""
+    data = request.get_json(silent=True) or {}
+    with get_session() as db:
+        st = db.get(Stocktake, stocktake_id)
+        if not st or st.status != "in_progress":
+            return jsonify({"error": "Remanent nie jest aktywny"}), 400
+        try:
+            ps = db.get(ProductSize, int(data.get("product_size_id")))
+        except (TypeError, ValueError):
+            ps = None
+        if not ps:
+            return jsonify({"error": "Wybierz produkt z listy"}), 400
+        return _count_product(db, stocktake_id, ps, stocktake_service.MANUAL_BARCODE)
 
-        scanned = item.scanned_qty
-        expected = item.expected_qty
 
-        # Buduj dane TTS
-        tts_parts = []
-        if product.series:
-            tts_parts.append(product.series)
-        elif product.category:
-            tts_parts.append(product.category)
-        if ps.size and ps.size != "Uniwersalny":
-            tts_parts.append(ps.size)
-        if product.color:
-            tts_parts.append(product.color)
-        tts_name = " ".join(tts_parts) if tts_parts else "Produkt"
+def _count_product(db, stocktake_id, ps, barcode):
+    """Zapisz policzona sztuke i zbuduj odpowiedz dla ekranu skanowania."""
+    product = ps.product
 
-        # Komunikat TTS
-        if scanned > expected:
-            tts_message = f"{tts_name}. {scanned} z {expected}. Nadwyzka!"
-        elif scanned == expected:
-            tts_message = f"{tts_name}. {scanned} z {expected}. OK"
-        else:
-            tts_message = f"{tts_name}. {scanned} z {expected}"
+    item = stocktake_service.register_scan(db, stocktake_id, ps)
+    stocktake_service.record_scan(
+        db, stocktake_id, barcode, product_size=ps, user_id=session.get("user_id")
+    )
+    item.scanned_at = datetime.now()
+    db.flush()
 
-        # Zbierz podsumowanie
-        total_products = db.query(StocktakeItem).filter_by(stocktake_id=stocktake_id).count()
-        scanned_products = (
-            db.query(StocktakeItem)
-            .filter_by(stocktake_id=stocktake_id)
-            .filter(StocktakeItem.scanned_qty > 0)
-            .count()
-        )
-        total_scanned = (
-            db.query(func.sum(StocktakeItem.scanned_qty))
-            .filter_by(stocktake_id=stocktake_id)
-            .scalar() or 0
-        )
+    scanned = item.scanned_qty
+    expected = item.expected_qty
 
-        logger.info("[STOCKTAKE_SCAN] id=%s EAN: %s -> %s %s %s, scanned=%s expected=%s",
-                    stocktake_id, barcode, product.series or product.name, ps.size or "", product.color or "", scanned, expected)
-        return jsonify({
-            "success": True,
-            "tts_name": tts_name,
-            "tts_message": tts_message,
-            "name": product.name,
-            "product_name": product.name,
-            "color": product.color or "",
-            "size": ps.size or "",
-            "series": product.series or "",
-            "scanned_qty": scanned,
-            "expected_qty": expected,
-            "item_id": item.id,
-            "total_products": total_products,
-            "scanned_products": scanned_products,
-            "total_scanned": total_scanned,
-        })
+    # Buduj dane TTS
+    tts_parts = []
+    if product.series:
+        tts_parts.append(product.series)
+    elif product.category:
+        tts_parts.append(product.category)
+    if ps.size and ps.size != "Uniwersalny":
+        tts_parts.append(ps.size)
+    if product.color:
+        tts_parts.append(product.color)
+    tts_name = " ".join(tts_parts) if tts_parts else "Produkt"
+
+    # Komunikat TTS
+    if scanned > expected:
+        tts_message = f"{tts_name}. {scanned} z {expected}. Nadwyzka!"
+    elif scanned == expected:
+        tts_message = f"{tts_name}. {scanned} z {expected}. OK"
+    else:
+        tts_message = f"{tts_name}. {scanned} z {expected}"
+
+    # Zbierz podsumowanie
+    total_products = db.query(StocktakeItem).filter_by(stocktake_id=stocktake_id).count()
+    scanned_products = (
+        db.query(StocktakeItem)
+        .filter_by(stocktake_id=stocktake_id)
+        .filter(StocktakeItem.scanned_qty > 0)
+        .count()
+    )
+    total_scanned = (
+        db.query(func.sum(StocktakeItem.scanned_qty))
+        .filter_by(stocktake_id=stocktake_id)
+        .scalar() or 0
+    )
+
+    logger.info("[STOCKTAKE_SCAN] id=%s EAN: %s -> %s %s %s, scanned=%s expected=%s",
+                stocktake_id, barcode, product.series or product.name, ps.size or "", product.color or "", scanned, expected)
+    return jsonify({
+        "success": True,
+        "tts_name": tts_name,
+        "tts_message": tts_message,
+        "name": product.name,
+        "product_name": product.name,
+        "color": product.color or "",
+        "size": ps.size or "",
+        "series": product.series or "",
+        "scanned_qty": scanned,
+        "expected_qty": expected,
+        "item_id": item.id,
+        "total_products": total_products,
+        "scanned_products": scanned_products,
+        "total_scanned": total_scanned,
+    })
 
 
 @bp.route("/stocktake/<int:stocktake_id>/undo", methods=["POST"])
@@ -250,19 +281,10 @@ def stocktake_undo(stocktake_id):
         if not st or st.status != "in_progress":
             return jsonify({"error": "Remanent nie jest aktywny"}), 400
 
-        # Znajdz ostatnio zeskanowana pozycje
-        last_item = (
-            db.query(StocktakeItem)
-            .filter_by(stocktake_id=stocktake_id)
-            .filter(StocktakeItem.scanned_qty > 0)
-            .filter(StocktakeItem.scanned_at.isnot(None))
-            .order_by(StocktakeItem.scanned_at.desc())
-            .first()
-        )
+        last_item = stocktake_service.pop_last_scan(db, stocktake_id)
         if not last_item:
             return jsonify({"error": "Brak skanow do cofniecia"}), 400
 
-        last_item.scanned_qty -= 1
         db.flush()
 
         ps = db.get(ProductSize, last_item.product_size_id)
@@ -322,6 +344,14 @@ def stocktake_finish(stocktake_id):
             flash("Remanent nie znaleziony.", "danger")
             return redirect(url_for("stocktake.stocktake_list"))
 
+        if st.status != "in_progress":
+            flash("Ten remanent jest juz zamkniety.", "warning")
+            report_url = url_for("stocktake.stocktake_report", stocktake_id=stocktake_id)
+            if request.is_json:
+                return jsonify({"error": "Remanent nie jest aktywny", "redirect": report_url}), 400
+            return redirect(report_url)
+
+        stocktake_service.refresh_unscanned(db, st)
         st.status = "finished"
         st.finished_at = datetime.now()
 
@@ -344,30 +374,15 @@ def stocktake_report(stocktake_id):
             flash("Remanent nie znaleziony.", "danger")
             return redirect(url_for("stocktake.stocktake_list"))
 
-        report_items = []
-        for item in st.items:
-            ps = item.product_size
-            product = ps.product if ps else None
-            diff = item.scanned_qty - item.expected_qty
-            report_items.append({
-                "product_name": product.name if product else "Nieznany",
-                "series": product.series if product else "",
-                "category": product.category if product else "",
-                "color": product.color if product else "",
-                "size": ps.size if ps else "",
-                "barcode": ps.barcode if ps else "",
-                "expected_qty": item.expected_qty,
-                "scanned_qty": item.scanned_qty,
-                "difference": diff,
-                "status": "ok" if diff == 0 else ("nadwyzka" if diff > 0 else "brak"),
-            })
-
-        # Sortuj: najpierw rozbieznosci, potem po nazwie
-        report_items.sort(key=lambda x: (x["status"] == "ok", x["product_name"], x["size"]))
-
+        report_items = stocktake_service.report_rows(st)
         total_expected = sum(i["expected_qty"] for i in report_items)
         total_scanned = sum(i["scanned_qty"] for i in report_items)
-        total_discrepancies = sum(1 for i in report_items if i["difference"] != 0)
+        total_discrepancies = sum(
+            1 for i in report_items if i["status"] in ("brak", "nadwyzka")
+        )
+        unscanned = stocktake_service.unscanned_by_category(report_items)
+        unknown = stocktake_service.unknown_scans(db, stocktake_id)
+        untracked = stocktake_service.has_untracked_scans(db, st)
 
         stocktake_data = {
             "id": st.id,
@@ -384,36 +399,38 @@ def stocktake_report(stocktake_id):
         total_expected=total_expected,
         total_scanned=total_scanned,
         total_discrepancies=total_discrepancies,
+        unscanned=unscanned,
+        unknown_scans=unknown,
+        untracked=untracked,
     )
 
 
 @bp.route("/stocktake/<int:stocktake_id>/apply", methods=["POST"])
 @login_required
 def stocktake_apply(stocktake_id):
-    """Zastosuj wyniki remanentu - zaktualizuj stany magazynowe."""
+    """Zastosuj wyniki remanentu - nanies roznice na biezace stany.
+
+    Nieskanowane pozycje zeruje tylko w kategoriach z pola ``complete``.
+    """
+    complete = request.form.getlist("complete")
     with get_session() as db:
-        st = db.get(Stocktake, stocktake_id)
+        st = db.query(Stocktake).filter_by(id=stocktake_id).with_for_update().first()
         if not st or st.status != "finished":
             flash("Mozna aplikowac tylko zakonczony remanent.", "warning")
             return redirect(url_for("stocktake.stocktake_list"))
+        if stocktake_service.has_untracked_scans(db, st):
+            flash(
+                "Tego remanentu nie mozna zastosowac: ma skany bez zapisanego "
+                "stanu z chwili liczenia. Zacznij nowy remanent.",
+                "danger",
+            )
+            return redirect(url_for("stocktake.stocktake_report", stocktake_id=stocktake_id))
+        result = stocktake_service.apply_results(db, st, complete)
 
-        from ..services.stock_adjust import apply_stock_adjustment
-
-        updated = 0
-        for item in st.items:
-            if item.scanned_qty != item.expected_qty:
-                ps = db.get(ProductSize, item.product_size_id)
-                if ps:
-                    # Nadwyzka -> doksiegowanie po biezacej sredniej; brak ->
-                    # zdjecie po sredniej. Remanent to korekta liczby, nie zakup.
-                    apply_stock_adjustment(
-                        ps, set_to=item.scanned_qty, reason="stocktake"
-                    )
-                    updated += 1
-
-        st.status = "applied"
-
-    flash(f"Zaktualizowano stany {updated} produktow na podstawie remanentu.", "success")
+    message = f"Zaktualizowano stany {result['updated']} produktow na podstawie remanentu."
+    if result["skipped"]:
+        message += f" Bez zmian zostawiono {result['skipped']} nieskanowanych pozycji."
+    flash(message, "success")
     return redirect(url_for("stocktake.stocktake_report", stocktake_id=stocktake_id))
 
 
@@ -427,24 +444,7 @@ def stocktake_pdf(stocktake_id):
             flash("Remanent nie znaleziony.", "danger")
             return redirect(url_for("stocktake.stocktake_list"))
 
-        report_items = []
-        for item in st.items:
-            ps = item.product_size
-            product = ps.product if ps else None
-            diff = item.scanned_qty - item.expected_qty
-            report_items.append({
-                "product_name": product.name if product else "Nieznany",
-                "series": product.series if product else "",
-                "color": product.color if product else "",
-                "size": ps.size if ps else "",
-                "barcode": ps.barcode if ps else "",
-                "expected_qty": item.expected_qty,
-                "scanned_qty": item.scanned_qty,
-                "difference": diff,
-            })
-
-        report_items.sort(key=lambda x: (x["difference"] == 0, x["product_name"], x["size"]))
-
+        report_items = stocktake_service.report_rows(st)
         total_expected = sum(i["expected_qty"] for i in report_items)
         total_scanned = sum(i["scanned_qty"] for i in report_items)
 
@@ -475,12 +475,16 @@ def stocktake_pdf(stocktake_id):
 
 def _build_pdf_html(stocktake_id, started, finished, items, total_expected, total_scanned):
     """Buduj HTML dla raportu PDF remanentu."""
-    discrepancies = sum(1 for i in items if i["difference"] != 0)
+    discrepancies = sum(1 for i in items if i["status"] in ("brak", "nadwyzka"))
+    unscanned = sum(1 for i in items if i["status"] == "nieskanowany")
 
     rows_html = ""
     for idx, item in enumerate(items, 1):
         diff = item["difference"]
-        if diff < 0:
+        if item["status"] == "nieskanowany":
+            diff_style = "color: #666;"
+            diff_text = "nie skanowano"
+        elif diff < 0:
             diff_style = "color: red; font-weight: bold;"
             diff_text = str(diff)
         elif diff > 0:
@@ -552,6 +556,7 @@ def _build_pdf_html(stocktake_id, started, finished, items, total_expected, tota
         <p>Laczny stan wg systemu: {total_expected}</p>
         <p>Laczny stan faktyczny: {total_scanned}</p>
         <p>Pozycje z rozbieznosciami: {discrepancies}</p>
+        <p>Pozycje nieskanowane: {unscanned}</p>
     </div>
 
     <div class="signatures" style="display:flex; justify-content:space-between; margin-top:60px;">

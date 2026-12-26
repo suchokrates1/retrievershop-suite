@@ -245,6 +245,7 @@
         const tryNext = (index) => {
             if (index >= endpoints.length) {
                 showError(SCAN_ERROR_MESSAGE);
+                document.dispatchEvent(new CustomEvent('barcode:failed', { detail: { barcode } }));
                 if (input) {
                     input.value = '';
                     focusScannerInput(input);

@@ -58,6 +58,17 @@ COLOR_ALIASES = {
     "stalowa roz": "stalowy rozowy",
     "stalowa roza": "stalowy rozowy",
     "stalowa rozowa": "stalowy rozowy",
+    "zieleń": "zielony",
+    "stalowa zieleń": "zielony",
+    # Tytuly Allegro ucinane na 75 znakach
+    "pomarańcz": "pomarańczowy",
+    "pomarańc": "pomarańczowy",
+    "błękitne": "błękitny",
+    "błękitna": "błękitny",
+    "liliowe": "liliowy",
+    "liliowa": "liliowy",
+    "bananowe": "bananowy",
+    "bananowa": "bananowy",
 }
 
 # Slowa kluczowe kategorii produktu w tytule oferty.

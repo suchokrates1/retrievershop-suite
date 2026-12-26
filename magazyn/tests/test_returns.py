@@ -385,7 +385,7 @@ def test_return_of_two_offers_restores_each_size(app):
 
     from magazyn.db import get_session
     from magazyn.models.orders import Order, OrderProduct
-    from magazyn.models.products import Product, ProductSize
+    from magazyn.models.products import Product, ProductSize, Sale
     from magazyn.models.returns import Return
     from magazyn.services.return_stock import restore_stock_for_return
 
@@ -415,6 +415,11 @@ def test_return_of_two_offers_restores_each_size(app):
                     auction_id="18646601330",
                     product_size_id=size_xl.id,
                 ),
+            ])
+            db.add_all([
+                Sale(product_id=ps.product_id, size=ps.size, quantity=1,
+                     sale_date="2026-11-01", purchase_cost=100, order_id="ord_two")
+                for ps in (size_l, size_xl)
             ])
             ret = Return(
                 order_id="ord_two",

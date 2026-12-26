@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Callable, Dict, Optional
 
@@ -16,12 +17,25 @@ from ..domain.returns import (
     RETURN_STATUS_PENDING,
 )
 from ..models.allegro import AllegroOffer
-from ..models.orders import OrderProduct
+from ..models.orders import Order, OrderProduct
 from ..models.products import ProductSize, Sale
 from ..models.returns import Return, ReturnStatusLog
 from ..notifications import send_messenger
 
 logger = logging.getLogger(__name__)
+
+# Od tej daty kazda sprzedaz ma ``Sale.order_id``. Brak sprzedazy przy nowszym
+# zamowieniu znaczy, ze stan nigdy nie zszedl, a nie ze brakuje danych.
+SALES_LINKED_SINCE = datetime(2026, 7, 4)
+
+
+def _predates_linked_sales(db, order_id: Optional[str]) -> bool:
+    if not order_id:
+        return True
+    order = db.query(Order).filter(Order.order_id == order_id).first()
+    return order is None or (
+        order.created_at is not None and order.created_at < SALES_LINKED_SINCE
+    )
 
 
 def _add_return_status_log(db, return_id: int, status: str, notes: str = None) -> None:
@@ -126,17 +140,18 @@ def _restore_stock_for_return_item(
     liczby sztuk niz sprzedano (czesciowe / powtorzone zwroty tego samego
     zamowienia).
 
-    Reszta (``quantity`` minus wynik), dla ktorej nie ma danych sprzedazy
-    (zamowienia sprzed wdrozenia ``order_id``, korekty reczne), wraca po
-    BIEZACEJ sredniej - neutralnie dla sredniej ceny zakupu.
+    Reszta wraca po BIEZACEJ sredniej tylko dla zamowien sprzed wdrozenia
+    ``order_id``. Przy nowszych brak sprzedazy oznacza, ze sztuka nie zeszla ze
+    stanu (anulacja przed wysylka, nierozpoznany produkt, powtorzony zwrot), wiec
+    dodanie jej zawyzyloby magazyn.
 
-    Zwraca ile sztuk pokryto danymi sprzedazy.
+    Zwraca ile sztuk faktycznie wrocilo na stan.
     """
     if quantity <= 0:
         return 0
 
     remaining = quantity
-    restored_from_sales = 0
+    restored = 0
 
     if order_id:
         sales = (
@@ -169,9 +184,9 @@ def _restore_stock_for_return_item(
             product_size.stock_value = Decimal(str(product_size.stock_value or 0)) + add_value
             sale.quantity_returned = (sale.quantity_returned or 0) + take
             remaining -= take
-            restored_from_sales += take
+            restored += take
 
-    if remaining > 0:
+    if remaining > 0 and _predates_linked_sales(db, order_id):
         avg = (
             Decimal(str(product_size.stock_value or 0)) / Decimal(product_size.quantity)
             if product_size.quantity
@@ -180,8 +195,9 @@ def _restore_stock_for_return_item(
         add_value = (avg * Decimal(remaining)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
         product_size.quantity = (product_size.quantity or 0) + remaining
         product_size.stock_value = Decimal(str(product_size.stock_value or 0)) + add_value
+        restored += remaining
 
-    return restored_from_sales
+    return restored
 
 
 def restore_stock_for_return(
@@ -237,23 +253,26 @@ def restore_stock_for_return(
 
                 if product_size:
                     old_qty = product_size.quantity or 0
-                    restored_from_sales = _restore_stock_for_return_item(
+                    restored = _restore_stock_for_return_item(
                         db, return_record.order_id, product_size, quantity
                     )
-                    restored_items.append(f"{item.get('name', 'Produkt')} +{quantity} (bylo: {old_qty})")
+                    entry = f"{item.get('name', 'Produkt')} +{restored} (bylo: {old_qty})"
+                    if restored < quantity:
+                        entry += f" - {quantity - restored} szt. nie zeszlo wczesniej ze stanu"
+                    restored_items.append(entry)
                     active_logger.info(
-                        "Przywrocono stan: %s +%s (teraz: %s), w tym %s szt. po koszcie ze sprzedazy",
+                        "Przywrocono stan: %s +%s z %s (teraz: %s)",
                         product_size.barcode,
+                        restored,
                         quantity,
                         product_size.quantity,
-                        restored_from_sales,
                     )
-                    if restored_from_sales < quantity:
-                        active_logger.info(
-                            "Zwrot #%s: %s z %s szt. produktu %s bez danych sprzedazy "
-                            "(brak Sale z order_id - wartosc dodana po biezacej sredniej)",
+                    if restored < quantity:
+                        active_logger.warning(
+                            "Zwrot #%s: %s z %s szt. produktu %s bez sprzedazy - "
+                            "stan nie zostal zdjety, wiec nie jest przywracany",
                             return_id,
-                            quantity - restored_from_sales,
+                            quantity - restored,
                             quantity,
                             product_size.barcode,
                         )

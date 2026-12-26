@@ -6,11 +6,29 @@
 <div class="container mx-auto mt-4">
     <div class="flex justify-between items-center mb-4">
         <h2>Remanent - inwentaryzacja</h2>
+        {% if not active %}
         <form method="POST" action="{{ url_for('stocktake.stocktake_new') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-success"><i class="bi bi-play-circle mr-1"></i>Nowy remanent</button>
         </form>
+        {% endif %}
     </div>
+
+    {% if active %}
+    <div class="alert alert-warning mb-4 flex flex-wrap items-center gap-2">
+        <span class="basis-full md:basis-0 md:flex-1">
+            Remanent #{{ active.id }}{% if active.started_at %} z {{ active.started_at.strftime('%Y-%m-%d %H:%M') }}{% endif %} jest nadal otwarty.
+            Nowe skany doliczą się do niego.
+        </span>
+        <a href="{{ url_for('stocktake.stocktake_scan', stocktake_id=active.id) }}" class="btn btn-primary btn-sm">Kontynuuj #{{ active.id }}</a>
+        <form method="POST" action="{{ url_for('stocktake.stocktake_new') }}"
+              onsubmit="return confirm('Porzucić remanent #{{ active.id }} i zacząć nowy od zera? Stany magazynowe się nie zmienią.')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="abandon" value="{{ active.id }}">
+            <button type="submit" class="btn btn-outline btn-sm">Porzuć i zacznij nowy</button>
+        </form>
+    </div>
+    {% endif %}
 
     {% if stocktakes %}
     <div class="overflow-x-auto">
@@ -39,6 +57,8 @@
                     <span class="badge badge-info">Zakonczony</span>
                     {% elif st.status == 'applied' %}
                     <span class="badge badge-success">Zastosowany</span>
+                    {% elif st.status == 'cancelled' %}
+                    <span class="badge badge-ghost">Porzucony</span>
                     {% endif %}
                 </td>
                 <td>{{ st.total_items }}</td>
