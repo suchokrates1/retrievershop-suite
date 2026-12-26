@@ -22,7 +22,7 @@ def api_product_search():
         return jsonify([])
 
     with get_session() as db:
-        from ..models.products import Product, ProductSize
+        from ..models.products import Product, ProductSize, ProductSizeCode
 
         query = (
             db.query(ProductSize)
@@ -34,6 +34,7 @@ def api_product_search():
         like_q = f"%{q}%"
         query = query.filter(
             (ProductSize.barcode.ilike(like_q))
+            | ProductSize.codes.any(ProductSizeCode.code.ilike(like_q))
             | (Product._name.ilike(like_q))
             | (Product.color.ilike(like_q))
             | (Product.series.ilike(like_q))

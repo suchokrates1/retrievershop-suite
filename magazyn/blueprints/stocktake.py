@@ -22,10 +22,11 @@ from flask import (
     session,
     make_response,
 )
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from ..db import get_session
 from ..auth import login_required
+from ..domain.product_codes import find_size_by_code
 from ..models.products import ProductSize
 from ..models.stocktakes import Stocktake, StocktakeItem
 from ..services import stocktake as stocktake_service
@@ -101,8 +102,12 @@ def stocktake_new():
         # Zapisz oczekiwane ilosci ze stanu magazynowego
         sizes = (
             db.query(ProductSize)
-            .filter(ProductSize.barcode.isnot(None))
-            .filter(ProductSize.barcode != "")
+            .filter(
+                or_(
+                    func.coalesce(ProductSize.barcode, "") != "",
+                    ProductSize.codes.any(),
+                )
+            )
             .all()
         )
         for ps in sizes:
@@ -169,11 +174,7 @@ def stocktake_barcode_scan(stocktake_id):
             return jsonify({"error": "Remanent nie jest aktywny"}), 400
 
         # Znajdz ProductSize po kodzie kreskowym
-        ps = (
-            db.query(ProductSize)
-            .filter_by(barcode=barcode)
-            .first()
-        )
+        ps = find_size_by_code(db, barcode)
         if not ps:
             logger.info("[STOCKTAKE_SCAN] id=%s EAN: %s -> Nie znaleziono", stocktake_id, barcode)
             stocktake_service.record_scan(

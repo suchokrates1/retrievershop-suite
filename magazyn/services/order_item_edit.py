@@ -11,6 +11,7 @@ from sqlalchemy import desc
 
 from ..config import settings
 from ..db import TWOPLACES, consume_stock, get_session
+from ..domain.offer_mapping import MATCH_MANUAL
 from ..models.orders import Order, OrderProduct, OrderStatusLog
 from ..models.products import Product, ProductSize, Sale
 from .order_status import add_order_status
@@ -260,6 +261,7 @@ def edit_order_item_variant(
             did_restore = True
 
         op.product_size_id = new_ps.id
+        op.match_source = MATCH_MANUAL
         op.ean = new_ps.barcode or op.ean
         op.name = new_name
         order.items_locally_edited = True
