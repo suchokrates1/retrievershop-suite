@@ -22,6 +22,7 @@ from .blueprints.shop import mail_bp as shop_mail_api_bp
 from .blueprints.shop import return_instructions_bp as shop_return_instructions_bp
 from .blueprints.shop import trust_bp as shop_trust_api_bp
 from .blueprints.order_sync_admin import bp as order_sync_admin_bp
+from .blueprints.offer_mapping import bp as offer_mapping_bp
 from .blueprints.tiptop import bp as tiptop_bp
 from . import order_sync_scheduler  # noqa: F401 - publiczny import kompatybilnosci
 from . import promo_scheduler  # noqa: F401 - publiczny import kompatybilnosci
@@ -125,6 +126,7 @@ def create_app(config: Optional[Mapping[str, Any]] = None) -> Flask:
     app.register_blueprint(history_bp)
     app.register_blueprint(sales_bp)
     app.register_blueprint(allegro_bp)
+    app.register_blueprint(offer_mapping_bp)
     app.register_blueprint(diagnostics_bp)
     app.register_blueprint(stats_bp)
     app.register_blueprint(integration_proxy_bp)

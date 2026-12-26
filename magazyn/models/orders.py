@@ -114,6 +114,9 @@ class OrderProduct(Base):
         ForeignKey("product_sizes.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Na jakiej podstawie wybrano rozmiar (patrz domain/offer_mapping.py).
+    # NULL = pozycja sprzed wprowadzenia potwierdzonych powiazan.
+    match_source = Column(String(16), nullable=True)
 
     order = relationship("Order", back_populates="products")
     product_size = relationship("ProductSize")

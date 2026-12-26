@@ -93,6 +93,12 @@ def app(tmp_path, monkeypatch):
     # Skip creating a default user or starting background threads during app factory
     monkeypatch.setattr('magazyn.factory.create_default_user_if_needed', lambda *args, **kwargs: None)
     monkeypatch.setattr('magazyn.factory.start_print_agent', lambda *args, **kwargs: None)
+    # Testy nie lacza sie z Allegro ani z Messengerem
+    monkeypatch.setattr(
+        'magazyn.services.offer_catalog.get_offer_details',
+        lambda offer_id: {"success": False, "error": "test"},
+    )
+    monkeypatch.setattr('magazyn.notifications.send_messenger', lambda message: True)
     # W kontenerze produkcyjnym DATABASE_URL wskazuje Postgres — wymusz SQLite z tmp_path
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("TESTING", "1")

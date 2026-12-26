@@ -20,6 +20,7 @@ from ..models.orders import Order, OrderProduct, OrderStatusLog
 from ..models.products import Product, ProductSize, PurchaseBatch
 from ..models.returns import Return
 from .financial import FinancialCalculator
+from .product_codes import find_size_by_code
 
 
 MONTH_NAMES = [
@@ -623,7 +624,7 @@ class DashboardService:
         
         # 1. Szukaj przez barcode/EAN
         if ean:
-            ps = self.db.query(ProductSize).filter(ProductSize.barcode == ean).first()
+            ps = find_size_by_code(self.db, ean)
             if ps:
                 product_id = ps.product_id
                 size = ps.size

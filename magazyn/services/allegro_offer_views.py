@@ -12,6 +12,7 @@ from sqlalchemy import case, or_
 from ..allegro_api.core import ALLEGRO_USER_AGENT
 from ..allegro_helpers import build_inventory_list
 from ..db import get_session
+from ..domain import offer_mapping
 from ..models.allegro import AllegroOffer
 from ..models.products import Product, ProductSize
 from ..settings_store import settings_store
@@ -192,13 +193,13 @@ def _link_offer_by_ean(
     *,
     source: str = "offers",
 ) -> tuple[ProductSize, Product] | None:
-    product_size = db.query(ProductSize).filter(ProductSize.barcode == ean).first()
-    if not product_size:
-        return None
-
-    offer.product_size_id = product_size.id
-    offer.product_id = product_size.product_id
+    offer.ean = ean
+    verdict = offer_mapping.apply_code_mapping(db, offer)
     db.commit()
+    if not verdict.code_is_safe:
+        log.info("Oferta %s bez powiazania po kodzie: %s", offer.offer_id, verdict.reason)
+        return None
+    product_size = verdict.code_size
     suffix = " on offers-and-prices" if source == "offers-and-prices" else ""
     log.info(
         "Linked offer %s to product_size %s by EAN %s%s",
@@ -229,6 +230,7 @@ def _offer_payload(
     }
     if include_link_flag:
         payload["is_linked"] = bool(offer.product_size_id)
+        payload["is_confirmed"] = offer_mapping.is_confirmed(offer)
     return payload
 
 

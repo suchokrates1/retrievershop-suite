@@ -10,7 +10,10 @@ from sqlalchemy import (
     String,
     Text,
     case,
+    event,
     func,
+    inspect,
+    select,
 )
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import relationship
@@ -152,6 +155,11 @@ class ProductSize(Base):
     woo_variation_id = Column(Integer, nullable=True)
     product = relationship("Product", back_populates="sizes")
     allegro_offers = relationship("AllegroOffer", back_populates="product_size")
+    codes = relationship(
+        "ProductSizeCode",
+        back_populates="product_size",
+        cascade="all, delete-orphan",
+    )
     price_history = relationship(
         "AllegroPriceHistory",
         back_populates="product_size",
@@ -166,6 +174,61 @@ class ProductSize(Base):
         from decimal import Decimal
 
         return Decimal(str(self.stock_value or 0)) / Decimal(self.quantity)
+
+
+class CodeConflictError(ValueError):
+    """Kod kreskowy nalezy juz do innego rozmiaru."""
+
+    def __init__(self, code: str, owner_id: int):
+        self.code = code
+        self.owner_id = owner_id
+        super().__init__(f"Kod {code} jest już przypisany do innego rozmiaru (ID {owner_id}).")
+
+
+class ProductSizeCode(Base):
+    """Dodatkowy kod kreskowy rozmiaru (glowny jest w ``ProductSize.barcode``).
+
+    Producent i katalog Allegro uzywaja roznych kodow dla tej samej sztuki.
+    """
+
+    __tablename__ = "product_size_codes"
+    __table_args__ = (Index("idx_product_size_codes_size", "product_size_id"),)
+
+    id = Column(Integer, primary_key=True)
+    product_size_id = Column(
+        Integer,
+        ForeignKey("product_sizes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    code = Column(String, nullable=False, unique=True)
+    source = Column(String(16), nullable=False, default="manual")
+    created_at = Column(String, nullable=True)
+
+    product_size = relationship("ProductSize", back_populates="codes")
+
+
+@event.listens_for(ProductSize, "before_insert")
+@event.listens_for(ProductSize, "before_update")
+def _guard_primary_code(_mapper, connection, target) -> None:
+    """Kod glowny nie moze byc kodem dodatkowym innego rozmiaru."""
+    if not target.barcode or not inspect(target).attrs.barcode.history.has_changes():
+        return
+    owner = connection.execute(
+        select(ProductSizeCode.product_size_id).where(ProductSizeCode.code == target.barcode)
+    ).scalar()
+    if owner is not None and owner != target.id:
+        raise CodeConflictError(target.barcode, owner)
+
+
+@event.listens_for(ProductSizeCode, "before_insert")
+@event.listens_for(ProductSizeCode, "before_update")
+def _guard_extra_code(_mapper, connection, target) -> None:
+    """Kod dodatkowy nie moze byc kodem glownym innego rozmiaru."""
+    owner = connection.execute(
+        select(ProductSize.id).where(ProductSize.barcode == target.code)
+    ).scalar()
+    if owner is not None and owner != target.product_size_id:
+        raise CodeConflictError(target.code, owner)
 
 
 class PurchaseBatch(Base):
@@ -248,6 +311,8 @@ class ShippingThreshold(Base):
 __all__ = [
     "Product",
     "ProductSize",
+    "ProductSizeCode",
+    "CodeConflictError",
     "PurchaseBatch",
     "Sale",
     "ShippingThreshold",

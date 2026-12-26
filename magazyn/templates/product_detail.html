@@ -94,15 +94,27 @@
                         </thead>
                         <tbody>
                         {% for size in sizes %}
-                            {% if size.barcode or size.quantity != 0 %}
+                            {% if size.barcode or size.codes or size.quantity != 0 %}
                             <tr>
                                 <td><strong>{{ size.size }}</strong></td>
                                 <td>
                                     {% if size.barcode %}
                                     <code>{{ size.barcode }}</code>
-                                    {% else %}
+                                    {% elif not size.codes %}
                                     <span class="text-base-content/60">-</span>
                                     {% endif %}
+                                    {% for extra in size.codes %}
+                                    <form method="post" action="{{ url_for('offer_mapping.delete_code', code_id=extra.id) }}" class="flex items-center gap-1 mb-0">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <code>{{ extra.code }}</code>
+                                        <button type="submit" class="btn btn-ghost btn-xs" aria-label="Usuń kod {{ extra.code }}"><i class="bi bi-x-lg"></i></button>
+                                    </form>
+                                    {% endfor %}
+                                    <form method="post" action="{{ url_for('offer_mapping.add_size_code', size_id=size.id) }}" class="flex items-center gap-1 mt-1 mb-0">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="text" name="code" inputmode="numeric" class="input input-bordered input-xs w-36" placeholder="Dodatkowy kod" aria-label="Dodatkowy kod dla rozmiaru {{ size.size }}" required>
+                                        <button type="submit" class="btn btn-outline btn-xs">Dodaj</button>
+                                    </form>
                                 </td>
                                 <td class="text-right">
                                     {% if size.quantity > 0 %}

@@ -12,6 +12,7 @@ from typing import Optional
 from sqlalchemy import desc
 
 from ..domain.financial import FinancialCalculator
+from ..domain.product_codes import find_size_by_code
 from ..models.allegro import AllegroOffer
 from ..models.orders import Order, OrderStatusLog
 from ..models.products import ProductSize
@@ -73,10 +74,11 @@ class OrderDetailBuilder:
             
             # 2. Potem probuj po EAN
             if not ps and op.ean:
-                ps = self.db.query(ProductSize).filter(ProductSize.barcode == op.ean).first()
+                ps = find_size_by_code(self.db, op.ean)
             
             # 3. Jesli nie znaleziono, probuj przez auction_id -> AllegroOffer
-            if not ps and op.auction_id:
+            # Pozycje bez pewnego dopasowania maja wygladac na niepowiazane.
+            if not ps and op.auction_id and op.match_source is None:
                 allegro_offer = self.db.query(AllegroOffer).filter(
                     AllegroOffer.offer_id == op.auction_id
                 ).first()

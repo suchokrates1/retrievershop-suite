@@ -128,7 +128,7 @@ def test_link_offer_to_product_size_updates_relation(client, login):
     body = response.data.decode("utf-8")
     assert "Oferta Smyczy" in body
     offer_row = body[body.index("Oferta Smyczy"):][:400]
-    assert "Powiązana" in offer_row
+    assert "Potwierdzona" in offer_row
 
     with get_session() as session:
         updated = (

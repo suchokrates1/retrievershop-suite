@@ -13,8 +13,10 @@ from typing import Optional
 from sqlalchemy import func
 
 from ..constants import normalize_size_token, resolve_product_alias
+from ..domain.offer_mapping import MATCH_MANUAL, resolve_item
 from ..models.orders import Order, OrderProduct, OrderStatusLog
-from ..models.products import Product, ProductSize
+from ..models.products import Product, ProductSize, Sale
+from .offer_catalog import ensure_offer_known
 from .order_status import add_order_status
 
 
@@ -169,36 +171,12 @@ def _category_conflict(name: str, product: Product) -> bool:
     return wanted_category != category
 
 
-def match_offer_link(db, auction_id, title: str) -> Optional[ProductSize]:
-    """Rozmiar przypisany do oferty Allegro - gdy tytul nie wystarcza."""
-    from ..models.allegro import AllegroOffer
-    from ..parsing import parse_product_info
-
-    offer_id = str(auction_id or "").strip()
-    if not offer_id:
-        return None
-    offer = db.query(AllegroOffer).filter(AllegroOffer.offer_id == offer_id).first()
-    if offer is None or not offer.product_size_id:
-        return None
-    product_size = (
-        db.query(ProductSize).filter(ProductSize.id == offer.product_size_id).first()
-    )
-    if product_size is None:
-        return None
-    name, _size, _color = parse_product_info({"name": title})
-    if _category_conflict(name, product_size.product):
-        logger.warning(
-            "Oferta %s (%s) wskazuje produkt innej kategorii (product_size=%s) - pomijam",
-            offer_id,
-            title,
-            product_size.id,
-        )
-        return None
-    return product_size
-
-
 def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional[ProductSize]:
-    """Dopasuj produkt z zamówienia do rozmiaru produktu w magazynie."""
+    """Odczytaj rozmiar z nazwy produktu.
+
+    Wynik jest podpowiedzią (powiązanie oferty do potwierdzenia). Stan schodzi
+    tylko z dopasowania z ``domain.offer_mapping.resolve_item``.
+    """
     color_norm = _normalize_color_key(color)
     canonical_size = normalize_size_token(size) or size
     size_upper = canonical_size.upper() if canonical_size else size
@@ -373,6 +351,37 @@ def _merge_products(products_list: list[dict]) -> list[dict]:
     return list(merged_products.values())
 
 
+def _item_key(auction_id, name) -> tuple[str, str]:
+    return str(auction_id or "").strip(), str(name or "").strip()
+
+
+def _settled_matches(db, order_id: str) -> dict[tuple[str, str], tuple]:
+    """Dopasowania ręczne oraz pozycje zamówienia, z którego stan już zszedł.
+
+    Ponowna synchronizacja nie może ich zmienić: zwrot musi trafić na rozmiar,
+    z którego zeszła sztuka.
+    """
+    sold = db.query(Sale.id).filter(Sale.order_id == order_id).first() is not None
+    return {
+        _item_key(item.auction_id, item.name): (item.product_size_id, item.match_source)
+        for item in db.query(OrderProduct).filter(OrderProduct.order_id == order_id).all()
+        if sold or item.match_source == MATCH_MANUAL
+    }
+
+
+def _alert_unresolved(order_id: str, items: list[str]) -> None:
+    from ..notifications import send_messenger
+
+    try:
+        send_messenger(
+            f"[DO WYJASNIENIA] Zamowienie {order_id}\n"
+            + "\n".join(items)
+            + "\nWskaz rozmiar na ekranie Potwierdzanie ofert przed spakowaniem."
+        )
+    except Exception:
+        logger.exception("Nie wyslano alertu o niepewnej pozycji zamowienia %s", order_id)
+
+
 def sync_order_from_data(
     db,
     order_data: dict,
@@ -482,65 +491,37 @@ def sync_order_from_data(
         db.flush()
         db.query(Order).filter(Order.order_id == order_id).with_for_update().first()
 
+    unresolved: list[str] = []
     if order.items_locally_edited:
         logger.info(
             "Pomijam nadpisanie OrderProduct dla %s (items_locally_edited=True)",
             order_id,
         )
     else:
+        settled = _settled_matches(db, order_id)
         db.query(OrderProduct).filter(OrderProduct.order_id == order_id).delete(
             synchronize_session=False
         )
 
         for product in products_list:
             ean = product.get("ean", "").strip() or None
-            product_size_id = None
-
-            if ean:
-                product_size = db.query(ProductSize).filter(ProductSize.barcode == ean).first()
-                if product_size:
-                    product_size_id = product_size.id
-
-            if not product_size_id:
-                from ..parsing import parse_product_info
-
-                name, size, color = parse_product_info(product)
-
-                if name and size:
-                    product_size = match_product_to_warehouse(db, name, color, size)
-                    if product_size:
-                        product_size_id = product_size.id
-                        logger.info(
-                            "Matched: %s -> %s/%s/%s -> product_size_id=%s",
-                            product.get("name"),
-                            name,
-                            color,
-                            size,
-                            product_size.id,
-                        )
-                    else:
-                        logger.warning(
-                            "NOT MATCHED: %s -> parsed: %s/%s/%s",
-                            product.get("name"),
-                            name,
-                            color or "(brak)",
-                            size,
-                        )
-                else:
-                    logger.warning(
-                        "NOT MATCHED (parse failed): %s -> name=%s, size=%s, color=%s",
-                        product.get("name"),
-                        name,
-                        size,
-                        color,
+            previous = settled.get(_item_key(product.get("auction_id"), product.get("name")))
+            if previous is not None:
+                product_size_id, match_source = previous
+            else:
+                if product.get("auction_id"):
+                    ensure_offer_known(
+                        db,
+                        product.get("auction_id"),
+                        product.get("name") or "",
+                        product.get("price_brutto"),
                     )
-
-            if not product_size_id:
-                linked = match_offer_link(
-                    db, product.get("auction_id"), product.get("name") or ""
-                )
-                if linked:
-                    product_size_id = linked.id
+                match = resolve_item(db, product)
+                product_size_id = match.product_size.id if match.product_size else None
+                match_source = match.source
+                if match.product_size is None:
+                    logger.warning("NOT MATCHED: %s -> %s", product.get("name"), match.reason)
+                    unresolved.append(f"{product.get('name') or '-'}: {match.reason}")
 
             db.add(
                 OrderProduct(
@@ -557,6 +538,7 @@ def sync_order_from_data(
                     attributes=product.get("attributes"),
                     location=product.get("location"),
                     product_size_id=product_size_id,
+                    match_source=match_source,
                 )
             )
 
@@ -589,6 +571,8 @@ def sync_order_from_data(
 
     if is_new_order:
         add_status(db, order_id, initial_status, notes="Nowe zamowienie")
+        if unresolved and initial_status != "anulowano":
+            _alert_unresolved(order_id, unresolved)
 
     return order
 

@@ -14,6 +14,7 @@
         </div>
     </div>
     <div class="flex gap-2">
+        <a href="{{ url_for('offer_mapping.index') }}" class="btn btn-outline">Potwierdzanie ofert</a>
         <form method="post" action="{{ url_for('allegro.refresh') }}" class="mb-0">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-primary">
@@ -86,8 +87,10 @@
                 <td>{{ offer.ean or '-' }}</td>
                 <td>
                     <div class="font-semibold">{{ offer.title }}</div>
-                    {% if offer.is_linked %}
-                        <span class="badge badge-success">Powiązana</span>
+                    {% if offer.is_confirmed %}
+                        <span class="badge badge-success">Potwierdzona</span>
+                    {% elif offer.is_linked %}
+                        <span class="badge badge-warning text-warning-content">Do potwierdzenia</span>
                     {% else %}
                         <span class="badge badge-warning text-warning-content">Niepowiązana</span>
                     {% endif %}
