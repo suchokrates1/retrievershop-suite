@@ -37,6 +37,7 @@ from .blueprints import scanning_bp, stocktake_bp, customer_order_bp, fixed_cost
 from .price_reports import bp as price_reports_bp
 from .socketio_extension import socketio
 from .csrf_extension import csrf
+from .auth import drop_stale_login
 from .db import configure_engine, create_default_user_if_needed
 from .settings_store import settings_store
 from .services import app_runtime
@@ -96,6 +97,7 @@ def create_app(config: Optional[Mapping[str, Any]] = None) -> Flask:
     settings_store.reload()
 
     csrf.init_app(app)
+    app.before_request(drop_stale_login)
     app.jinja_env.globals["ALL_SIZES"] = ALL_SIZES
     
     # Register custom template filters

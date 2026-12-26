@@ -26,7 +26,7 @@ from .models.users import User
 from .forms import LoginForm
 
 from .db import get_session
-from .auth import login_required
+from .auth import login_required, start_login
 from .config import settings
 from .settings_store import settings_store
 from .services.app_runtime import start_print_agent_runtime
@@ -294,10 +294,10 @@ def login():
         with get_session() as db:
             user = db.query(User).filter_by(username=username).first()
             if user and check_password_hash(user.password, password):
+                start_login(user)
                 valid = True
 
         if valid:
-            session["username"] = username
             return redirect(url_for("home"))
         else:
             flash("Niepoprawna nazwa użytkownika lub hasło", "error")
@@ -310,6 +310,7 @@ def login():
 @login_required
 def logout():
     session.pop("username", None)
+    session.pop("auth", None)
     return redirect(url_for("login"))
 
 

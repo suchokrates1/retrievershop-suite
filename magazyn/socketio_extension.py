@@ -3,6 +3,8 @@ from flask_socketio import SocketIO, emit, join_room, leave_room
 from flask import request, session
 from functools import wraps
 
+from . import auth
+
 socketio = SocketIO(cors_allowed_origins="*")
 
 
@@ -20,7 +22,7 @@ def authenticated_only(f):
 def handle_connect():
     """Handle client connection."""
     username = session.get('username', 'anonymous')
-    if username == 'anonymous':
+    if username == 'anonymous' or not auth.login_is_current():
         return False  # reject unauthenticated connections
     print(f'[SocketIO] User {username} connected')
     emit('connected', {'username': username})

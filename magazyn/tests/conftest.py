@@ -99,6 +99,9 @@ def app(tmp_path, monkeypatch):
         lambda offer_id: {"success": False, "error": "test"},
     )
     monkeypatch.setattr('magazyn.notifications.send_messenger', lambda message: True)
+    # Testy wpisuja do sesji sam login, bez konta w bazie. Prawdziwe sprawdzanie
+    # sesji pokrywa test_session_invalidation.py.
+    monkeypatch.setattr('magazyn.auth.login_is_current', lambda: True)
     # W kontenerze produkcyjnym DATABASE_URL wskazuje Postgres — wymusz SQLite z tmp_path
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("TESTING", "1")
