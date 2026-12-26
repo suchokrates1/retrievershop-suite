@@ -716,6 +716,37 @@ body.home .rs-rev-rail__track.is-dragging .rs-rev-card{transform:none}
   body.home .rs-blog-card__img{transform:none!important;transition:none!important}
 }
 
+/* Przyciski: jeden efekt najechania, fokusu i wcisniecia */
+body.home .elementor-button,
+body.home .rs-nl__submit,
+body.home .cookie-notification button{
+  transition:transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s ease,background-color .22s ease,color .22s ease,border-color .22s ease!important;
+}
+body.home .elementor-595 .elementor-element .elementor-button:is(:hover,:focus-visible),
+body.home .elementor-element-f950bb0 .rs-nl__submit:is(:hover,:focus-visible):not(:disabled),
+body.home .cookie-notification button:is(:hover,:focus-visible){
+  background-color:#8A3820!important;
+  color:var(--rs-on-accent)!important;
+  transform:translateY(-3px) scale(1.03);
+  box-shadow:0 10px 22px rgba(10,28,31,.38)!important;
+}
+body.home .elementor-595 .elementor-element.elementor-element-a7c3e02 .elementor-button:is(:hover,:focus-visible){
+  background-color:var(--rs-on-dark)!important;
+  border-color:var(--rs-on-dark)!important;
+  color:#17383E!important;
+}
+body.home .elementor-595 .elementor-element .elementor-button:active,
+body.home .elementor-element-f950bb0 .rs-nl__submit:active:not(:disabled),
+body.home .cookie-notification button:active{
+  transform:translateY(0) scale(.98);
+  box-shadow:0 3px 8px rgba(10,28,31,.3)!important;
+}
+@media (prefers-reduced-motion:reduce){
+  body.home .elementor-595 .elementor-element .elementor-button.elementor-button,
+  body.home .elementor-element-f950bb0 .rs-nl .rs-nl__submit.rs-nl__submit,
+  body.home .cookie-notification button{transform:none!important;transition:none!important}
+}
+
 /* Koral jest za ciemny na lesnej zieleni: fokus, najechanie i aktywna pozycja menu */
 .ct-footer a:focus-visible,
 #offcanvas a:focus-visible,
