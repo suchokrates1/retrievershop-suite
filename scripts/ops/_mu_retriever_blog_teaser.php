@@ -294,7 +294,7 @@ add_action('wp_head', static function () {
   background:linear-gradient(180deg,rgba(23,56,62,.15) 10%,rgba(23,56,62,.72) 100%);
 }
 .rs-metro__item:hover .rs-metro__shade{
-  background:linear-gradient(180deg,rgba(23,56,62,.25) 0%,rgba(23,56,62,.82) 100%);
+  background:linear-gradient(180deg,rgba(16,41,46,.4) 0%,rgba(16,41,46,.8) 45%,rgba(16,41,46,.93) 100%);
 }
 .rs-metro__content{
   position:absolute;left:0;right:0;bottom:0;z-index:2;
@@ -310,7 +310,9 @@ add_action('wp_head', static function () {
   font-size:13px;line-height:1.4;opacity:0;max-height:0;overflow:hidden;
   transition:opacity .3s ease,max-height .3s ease;
 }
-.rs-metro__item:hover .rs-metro__excerpt{opacity:.92;max-height:4.5em}
+.rs-metro__item:is(:hover,:focus-visible){color:var(--rs-on-dark,#FFFCFA)}
+.rs-metro__item:hover .rs-metro__date{opacity:1}
+.rs-metro__item:hover .rs-metro__excerpt{opacity:1;max-height:4.5em}
 @media (max-width:900px){
   .rs-metro__block--a,.rs-metro__block--b{
     --rs-metro-h:calc((100vw - 40px - 12px) * 2 / 3);
