@@ -123,7 +123,7 @@ def add_order_status(
     last_status = (
         db.query(OrderStatusLog)
         .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp))
+        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
         .first()
     )
 

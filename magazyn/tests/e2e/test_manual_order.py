@@ -44,7 +44,9 @@ class TestManualOrderFlow:
         page.wait_for_url("**/order/manual_*", timeout=60000)
         page.wait_for_load_state("networkidle")
 
-        expect(page.locator(".badge", has_text="Wydrukowano")).to_be_visible()
+        expect(
+            page.get_by_role("heading", name="Zamówienie #").locator(".badge")
+        ).to_have_text("Wydrukowano")
         expect(page.locator("#manual_tracking_number")).to_have_value(tracking)
         expect(page.get_by_text("Prowizja platformy")).to_be_visible()
         expect(page.get_by_role("button", name="Drukuj")).to_have_count(0)
@@ -69,4 +71,6 @@ class TestManualOrderFlow:
         page.wait_for_load_state("networkidle")
 
         expect(page.locator("#manual_tracking_number")).to_have_value(updated_tracking)
-        expect(page.locator(".badge", has_text="Wydrukowano")).to_be_visible()
+        expect(
+            page.get_by_role("heading", name="Zamówienie #").locator(".badge")
+        ).to_have_text("Wydrukowano")
