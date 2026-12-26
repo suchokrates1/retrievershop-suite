@@ -82,7 +82,7 @@ add_action('wp_head', static function () {
   --rs-cd-ink:#1A3333;
   --rs-cd-muted:#5A6B6B;
   --rs-cd-surface:#FFFCFA;
-  --rs-cd-accent:#C45C3E;
+  --rs-cd-accent:#B04C30;
   --rs-cd-accent-deep:#9E4A32;
   --rs-cd-line:rgba(23,56,62,.12);
   --rs-cd-ease:cubic-bezier(.22,1,.36,1);

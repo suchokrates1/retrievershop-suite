@@ -290,19 +290,23 @@ add_action('wp_footer', static function () {
     track.addEventListener("touchstart", pause, {passive:true});
     track.addEventListener("touchend", function(){ setTimeout(resume, 2800); }, {passive:true});
 
-    var down=false, startX=0, startLeft=0, moved=false;
+    // Wskaznik przejmujemy dopiero przy przeciaganiu; wczesniej klik nie trafial w link karty.
+    var down=false, startX=0, startLeft=0, moved=false, captured=false;
+    track.addEventListener("dragstart", function(e){ e.preventDefault(); });
     track.addEventListener("pointerdown", function(e){
       if(e.pointerType==="mouse" && e.button!==0) return;
       if(track._rsAnim){ cancelAnimationFrame(track._rsAnim); track._rsAnim=null; track.classList.remove("is-animating"); }
       down=true; moved=false; startX=e.clientX; startLeft=track.scrollLeft;
       track.classList.add("is-dragging");
-      try{ track.setPointerCapture(e.pointerId); }catch(_e){}
+      captured=false;
       pause();
     });
     track.addEventListener("pointermove", function(e){
       if(!down) return;
       var dx=e.clientX-startX;
-      if(Math.abs(dx)>4) moved=true;
+      if(!moved && Math.abs(dx)<=4) return;
+      moved=true;
+      if(!captured){ captured=true; try{ track.setPointerCapture(e.pointerId); }catch(_e){} }
       track.scrollLeft=startLeft-dx;
     });
     function endDrag(){

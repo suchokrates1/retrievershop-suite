@@ -54,6 +54,94 @@ function rs_reviews_stars_html(float $stars): string {
     return $html;
 }
 
+/** Slowa z nazwy bez polskich znakow, liter pojedynczych i wypelniaczy. */
+function rs_reviews_words(string $s): array {
+    $s = strtolower(remove_accents(html_entity_decode($s, ENT_QUOTES, 'UTF-8')));
+    $words = preg_split('/[^a-z0-9]+/', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    return array_values(array_unique(array_diff($words, ['dla', 'psa', 'do', 'i', 'z'])));
+}
+
+/** To samo slowo z dokladnoscia do koncowki (czarny / czarne / czarna). */
+function rs_reviews_same_word(string $a, string $b): bool {
+    if ($a === $b) {
+        return true;
+    }
+    $stem = max(strlen($a), strlen($b)) - 2;
+    return $stem >= 4 && strncmp($a, $b, $stem) === 0;
+}
+
+function rs_reviews_has_word(string $word, array $words): bool {
+    foreach ($words as $w) {
+        if (rs_reviews_same_word($word, $w)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Produkt sklepu odpowiadajacy tytulowi oferty Allegro albo null.
+ * Wymaga zgodnosci w obie strony: kazde slowo z nazwy produktu jest w tytule oferty,
+ * a kazde slowo oferty znane z nazw produktow (model, kolor) jest w nazwie produktu.
+ */
+function rs_reviews_match_product(string $offer): ?WC_Product {
+    static $products = null, $vocab = [];
+    if ($offer === '' || !function_exists('wc_get_product')) {
+        return null;
+    }
+    if ($products === null) {
+        global $wpdb;
+        $products = [];
+        $rows = $wpdb->get_results("SELECT ID, post_title FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status = 'publish'");
+        foreach ($rows as $row) {
+            $words = rs_reviews_words($row->post_title);
+            $products[(int) $row->ID] = $words;
+            $vocab = array_merge($vocab, $words);
+        }
+        $vocab = array_values(array_unique($vocab));
+    }
+    $offer_words = rs_reviews_words($offer);
+    $known = array_filter($offer_words, static fn($w) => rs_reviews_has_word($w, $vocab));
+    $best = null;
+    foreach ($products as $id => $words) {
+        if (count($words) < 3) {
+            continue;
+        }
+        foreach ($words as $w) {
+            if (!rs_reviews_has_word($w, $offer_words)) {
+                continue 2;
+            }
+        }
+        foreach ($known as $w) {
+            if (!rs_reviews_has_word($w, $words)) {
+                continue 2;
+            }
+        }
+        $p = wc_get_product($id);
+        if (!$p || !$p->get_image_id() || $p->get_catalog_visibility() === 'hidden') {
+            continue;
+        }
+        // Ten sam model i kolor bywa w sklepie kilka razy: wybierz dostepny, potem najnowszy.
+        if (!$best || [$p->is_in_stock(), $id] > [$best->is_in_stock(), $best->get_id()]) {
+            $best = $p;
+        }
+    }
+    return $best;
+}
+
+function rs_reviews_product_html(string $offer): string {
+    if ($offer === '') {
+        return '';
+    }
+    $p = rs_reviews_match_product($offer);
+    if (!$p) {
+        return '<p class="rs-rev-card__offer">' . esc_html($offer) . '</p>';
+    }
+    return '<a class="rs-rev-card__product" href="' . esc_url(get_permalink($p->get_id())) . '">'
+        . $p->get_image('woocommerce_gallery_thumbnail', ['class' => 'rs-rev-card__thumb', 'alt' => '', 'loading' => 'lazy', 'draggable' => 'false'])
+        . '<span>' . esc_html($p->get_name()) . '</span></a>';
+}
+
 function rs_reviews_card_html(array $r): string {
     $login = esc_html((string) ($r['login'] ?? 'Klient Allegro'));
     $comment = esc_html((string) ($r['comment'] ?? ''));
@@ -62,9 +150,7 @@ function rs_reviews_card_html(array $r): string {
     $offer = trim((string) ($r['offer_title'] ?? ''));
     $initial = mb_strtoupper(mb_substr((string) ($r['login'] ?? 'A'), 0, 1));
 
-    $offer_html = $offer !== ''
-        ? '<p class="rs-rev-card__offer">' . esc_html($offer) . '</p>'
-        : '';
+    $offer_html = rs_reviews_product_html($offer);
 
     return '<article class="rs-rev-card">'
         . '<header class="rs-rev-card__head">'
@@ -106,7 +192,6 @@ function rs_reviews_carousel_html($atts = []): string {
     return '<section class="rs-rev" aria-label="Opinie klientów z Allegro">'
         . '<div class="rs-rev__inner">'
         . '<header class="rs-rev__header">'
-        . '<p class="rs-rev__eyebrow">Allegro</p>'
         . '<h2 class="rs-rev__title">Opinie klientów</h2>'
         . '<p class="rs-rev__sub">Prawdziwe oceny kupujących z Allegro — bez scenariusza i stockowych zdjęć.</p>'
         . '</header>'
@@ -209,9 +294,8 @@ add_action('wp_head', static function () {
         return;
     }
     echo '<style id="rs-rev-css">
-.rs-rev{margin:28px auto 40px;max-width:1180px;padding:0 16px;color:var(--rs-ink,#1A3333)}
+.rs-rev{margin:0 auto;max-width:1180px;padding:0 16px;color:var(--rs-ink,#1A3333)}
 .rs-rev__header{text-align:center;margin:0 0 22px}
-.rs-rev__eyebrow{margin:0 0 6px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--rs-accent,#C45C3E);font-weight:700}
 .rs-rev__title{margin:0 0 8px;font-size:clamp(26px,3.4vw,36px);line-height:1.15;font-weight:700}
 .rs-rev__sub{margin:0 auto;max-width:560px;font-size:15px;line-height:1.45;color:var(--rs-muted,#5A6B6B)}
 .rs-rev-rail{position:relative;display:grid;grid-template-columns:40px 1fr 40px;gap:8px;align-items:center}
@@ -222,17 +306,20 @@ add_action('wp_head', static function () {
 .rs-rev-rail__track.is-animating{scroll-behavior:auto}
 .rs-rev-rail__nav{appearance:none;border:0;width:40px;height:40px;border-radius:999px;background:var(--rs-forest,#17383E);color:var(--rs-on-dark,#FFFCFA);font-size:26px;line-height:1;cursor:pointer;box-shadow:0 8px 20px rgba(26,51,51,.18);transition:transform .2s ease, background .2s ease}
 .rs-rev-rail__nav:hover{background:var(--rs-accent,#C45C3E);transform:scale(1.05)}
-.rs-rev-card{flex:0 0 calc((100% - 32px)/3);scroll-snap-align:start;background:linear-gradient(180deg,var(--rs-surface,#FFFCFA) 0%,var(--rs-surface-alt,#EEF2F1) 100%);border:1px solid rgba(26,51,51,.06);border-radius:18px;padding:20px 18px 16px;box-shadow:0 14px 34px rgba(26,51,51,.08);min-height:220px;display:flex;flex-direction:column;transition:transform .25s ease, box-shadow .25s ease}
+.rs-rev-card{flex:0 0 calc((100% - 32px)/3);min-width:0;scroll-snap-align:start;background:linear-gradient(180deg,var(--rs-surface,#FFFCFA) 0%,var(--rs-surface-alt,#EEF2F1) 100%);border:1px solid rgba(26,51,51,.06);border-radius:18px;padding:20px 18px 16px;box-shadow:0 14px 34px rgba(26,51,51,.08);display:flex;flex-direction:column;transition:transform .25s ease, box-shadow .25s ease}
 .rs-rev-card:hover{transform:translateY(-3px);box-shadow:0 18px 40px rgba(26,51,51,.12)}
 .rs-rev-card__head{display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;margin-bottom:12px}
 .rs-rev-card__avatar{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--rs-forest,#17383E);color:var(--rs-on-dark,#FFFCFA);font-weight:700;font-size:18px}
 .rs-rev-card__meta{display:flex;flex-direction:column;gap:2px;min-width:0}
 .rs-rev-card__name{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rs-rev-card__date{font-size:12px;color:var(--rs-muted,#5A6B6B)}
+.rs-rev-card__date{font-size:12px;white-space:nowrap;color:var(--rs-muted,#5A6B6B)}
 .rs-rev-card__stars{color:var(--rs-accent,#C45C3E);font-size:15px;letter-spacing:1px;white-space:nowrap}
 .rs-rev-card__stars .is-off{color:#d5cdc3}
 .rs-rev-card__text{margin:0;font-size:15px;line-height:1.5;color:var(--rs-ink,#1A3333);flex:1}
-.rs-rev-card__offer{margin:12px 0 0;font-size:12px;color:var(--rs-muted,#5A6B6B);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs-rev-card__offer{margin:14px 0 0;font-size:13px;line-height:1.4;color:var(--rs-muted,#5A6B6B)}
+.rs-rev-card__product{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:center;margin:16px 0 0;padding-top:14px;border-top:1px solid rgba(26,51,51,.1);font-size:13px;line-height:1.4;font-weight:600;color:var(--rs-ink,#1A3333);text-decoration:none}
+.rs-rev-card__product:hover{color:var(--rs-accent,#B04C30);text-decoration:underline}
+.rs-rev-card__thumb{width:56px!important;height:56px!important;object-fit:contain;background:#fff;border-radius:8px;display:block}
 .rs-rev__note{margin:6px 0 0;text-align:center;font-size:13px}
 .rs-rev__note a{color:var(--rs-accent,#C45C3E);text-decoration:none;font-weight:600}
 .rs-rev__note a:hover{text-decoration:underline}
@@ -242,7 +329,8 @@ add_action('wp_head', static function () {
 @media (max-width:640px){
   .rs-rev-rail{grid-template-columns:1fr}
   .rs-rev-rail__nav{display:none}
-  .rs-rev-card{flex-basis:85%}
+  .rs-rev{padding:0}
+  .rs-rev-card{flex-basis:100%}
 }
 @media (prefers-reduced-motion:reduce){
   .rs-rev-card,.rs-rev-rail__nav{transition:none!important}
@@ -307,19 +395,25 @@ add_action('wp_footer', static function () {
     rail.addEventListener("mouseleave", resume);
     track.addEventListener("touchstart", pause, {passive:true});
     track.addEventListener("touchend", function(){ setTimeout(resume,2600); }, {passive:true});
-    var down=false,startX=0,startLeft=0,moved=false;
+    var down=false,startX=0,startLeft=0,moved=false,captured=false;
+    track.addEventListener("dragstart", function(e){ e.preventDefault(); });
+    track.addEventListener("click", function(e){ if(moved){ e.preventDefault(); e.stopPropagation(); } }, true);
+    rail.addEventListener("focusin", pause);
+    rail.addEventListener("focusout", resume);
     track.addEventListener("pointerdown", function(e){
       if(e.pointerType==="mouse" && e.button!==0) return;
       if(track._rsAnim){ cancelAnimationFrame(track._rsAnim); track._rsAnim=null; track.classList.remove("is-animating"); }
       down=true; moved=false; startX=e.clientX; startLeft=track.scrollLeft;
       track.classList.add("is-dragging");
-      try{ track.setPointerCapture(e.pointerId);}catch(_e){}
+      captured=false;
       pause();
     });
     track.addEventListener("pointermove", function(e){
       if(!down) return;
       var dx=e.clientX-startX;
-      if(Math.abs(dx)>4) moved=true;
+      if(!moved && Math.abs(dx)<=4) return;
+      moved=true;
+      if(!captured){ captured=true; try{ track.setPointerCapture(e.pointerId); }catch(_e){} }
       track.scrollLeft=startLeft-dx;
     });
     function endDrag(){

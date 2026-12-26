@@ -485,7 +485,7 @@ add_shortcode('rs_return_instructions', static function () {
 .rs-return-instr h2{margin:0 0 .75rem;font-size:1.4rem}
 .rs-return-instr__choices{display:grid;gap:12px;margin:1.25rem 0}
 .rs-return-instr__btn{display:block;width:100%;text-align:left;padding:14px 16px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer;font:inherit}
-.rs-return-instr__btn:hover{border-color:#c45c3e}
+.rs-return-instr__btn:hover{border-color:var(--rs-accent,#B04C30)}
 .rs-return-instr__btn[disabled]{opacity:.55;cursor:not-allowed}
 .rs-return-instr__btn strong{display:block;margin-bottom:4px}
 .rs-return-instr__meta{color:#555;font-size:.95rem}
