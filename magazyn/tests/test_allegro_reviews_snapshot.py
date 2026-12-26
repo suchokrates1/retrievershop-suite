@@ -17,3 +17,28 @@ def test_stars_from_rates_avg():
 
 def test_normalize_comment_strips():
     assert mod._normalize_comment("  a   b  ") == "a b"
+
+
+def test_komentarz_jako_obiekt_i_pomijanie_pustych(monkeypatch):
+    comments = [
+        {"text": ""},
+        {"text": "Lekka ale mocna, polecam ", "language": "pl"},
+        {"text": None},
+        None,
+        "Szybka dostawa, wszystko OK",
+    ]
+    ratings = [
+        {"id": str(i), "comment": c, "buyer": {"login": f"kupujacy{i}"}, "recommended": True}
+        for i, c in enumerate(comments)
+    ]
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"ratings": ratings}
+
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: Response())
+    reviews = mod.fetch_reviews_with_comments("token")
+    assert [r["comment"] for r in reviews] == ["Lekka ale mocna, polecam", "Szybka dostawa, wszystko OK"]
