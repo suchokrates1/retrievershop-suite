@@ -274,7 +274,7 @@ class OrderDetailBuilder:
         status_logs = (
             self.db.query(OrderStatusLog)
             .filter(OrderStatusLog.order_id == order_id)
-            .order_by(desc(OrderStatusLog.timestamp))
+            .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
             .all()
         )
         
