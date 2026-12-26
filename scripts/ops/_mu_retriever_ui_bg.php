@@ -642,7 +642,11 @@ body.home .elementor-element-ccde1c4 .elementor-widget-text-editor .elementor-wi
 /* ========== Homepage: jeden rytm sekcji ==========
    Odstepy sekcji (72 / 56 / 48 px) sa w Elementorze; tu tylko zerujemy
    wlasne marginesy blokow z shortcode, zeby sie do nich nie dodawaly. */
-body.home .rs-home-rail{margin:-10px auto -18px}
+/* Zapas w srodku karuzel miesci uniesiona karte i jej cien. */
+body.home .rs-home-rail{margin:-18px auto -34px}
+body.home .rs-home-rail__track{padding:18px 0 34px}
+body.home .rs-rev-rail__track{padding:18px 6px 34px}
+body.home .rs-rev-rail{margin:-8px 0 -16px}
 body.home .rs-trust-stats{margin:0 auto}
 body.home .rs-blog-teaser{padding:0}
 body.home .rs-faq__item:last-child{margin-bottom:0}
@@ -662,6 +666,54 @@ body.home .rs-blog-teaser__title{
 body.home .elementor-595 .elementor-element-fea9231 .elementor-button,
 body.home .elementor-element-f950bb0 .rs-nl__submit{border-radius:25px!important}
 body.home .elementor-element-fea9231 .elementor-button-text{white-space:nowrap}
+
+/* Pasek z warunkami zakupu pod pierwszym ekranem */
+body.home .rs-usp{list-style:none;margin:0 auto;padding:18px 20px;max-width:1330px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 28px;font-family:Poppins,sans-serif;font-size:15px;line-height:1.4;color:var(--rs-ink)}
+body.home .rs-usp li{margin:0}
+body.home .rs-usp strong{display:block;font-size:17px}
+@media (max-width:689px){
+  body.home .rs-usp{grid-template-columns:minmax(0,1fr);padding:16px 23px}
+  body.home .rs-usp strong{display:inline;font-size:15px}
+}
+
+/* Karty: jeden efekt najechania i fokusu */
+body.home .elementor-element-3a2c791 a.karta.e-con,
+body.home .rs-home-card,
+body.home .rs-rev-card,
+body.home .rs-blog-card{
+  transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s ease,border-color .28s ease,background-color .28s ease!important;
+}
+body.home .elementor-element-3a2c791 a.karta.e-con{border-radius:14px;box-shadow:0 8px 24px rgba(26,51,51,.1)}
+body.home .elementor-element-3a2c791 .karta .ikona img,
+body.home .rs-home-card__img,
+body.home .rs-blog-card__img{transition:transform .5s cubic-bezier(.22,1,.36,1)!important}
+body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible),
+body.home .rs-home-card:is(:hover,:focus-visible),
+body.home .rs-rev-card:is(:hover,:focus-within),
+body.home .rs-blog-card:is(:hover,:focus-visible){
+  transform:translateY(-5px) scale(1.02);
+  border-color:var(--rs-accent);
+  box-shadow:0 0 0 1px var(--rs-accent),0 12px 22px rgba(26,51,51,.2);
+  position:relative;
+  z-index:2;
+}
+body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible){background-color:#fff!important}
+body.home .elementor-element-3a2c791 .karta:is(:hover,:focus-visible) .ikona img,
+body.home .rs-home-card:is(:hover,:focus-visible) .rs-home-card__img,
+body.home .rs-blog-card:is(:hover,:focus-visible) .rs-blog-card__img{transform:scale(1.07)}
+body.home .rs-home-card:is(:hover,:focus-visible) .rs-home-card__title,
+body.home .rs-blog-card:is(:hover,:focus-visible) .rs-blog-card__title{color:var(--rs-accent)}
+body.home .rs-home-rail__track.is-dragging .rs-home-card,
+body.home .rs-rev-rail__track.is-dragging .rs-rev-card{transform:none}
+@media (prefers-reduced-motion:reduce){
+  body.home .karta.e-con.e-con,
+  body.home .rs-home-card,
+  body.home .rs-rev-card,
+  body.home .rs-blog-card,
+  body.home .karta .ikona img,
+  body.home .rs-home-card__img,
+  body.home .rs-blog-card__img{transform:none!important;transition:none!important}
+}
 
 /* Koral jest za ciemny na lesnej zieleni: fokus, najechanie i aktywna pozycja menu */
 .ct-footer a:focus-visible,
