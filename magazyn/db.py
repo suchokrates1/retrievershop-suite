@@ -2,6 +2,7 @@ import os
 from contextlib import contextmanager
 import logging
 from pathlib import Path
+import secrets
 import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -250,15 +251,23 @@ def create_default_user_if_needed(app):
                 # Migracja ze starego loginu "admin" jesli istnieje
                 old_user = session.query(User).filter_by(username="admin").first()
                 if old_user:
+                    # Tylko zmiana loginu; haslo uzytkownika zostaje jego.
                     old_user.username = "kontakt@retrievershop.pl"
-                    old_user.password = generate_password_hash(
-                        "Lucynka66@", method="pbkdf2:sha256", salt_length=16
-                    )
                 else:
-                    hashed_password = generate_password_hash(
-                        "Lucynka66@", method="pbkdf2:sha256", salt_length=16
+                    # Haslo nigdy nie moze byc wpisane w kodzie (publiczne repo).
+                    password = os.environ.get("ADMIN_PASSWORD")
+                    if not password:
+                        password = secrets.token_urlsafe(24)
+                        logger.warning(
+                            "Utworzono konto administratora z losowym haslem - ustaw "
+                            "wlasne: python -m magazyn.set_password"
+                        )
+                    session.add(
+                        User(
+                            username="kontakt@retrievershop.pl",
+                            password=generate_password_hash(password, salt_length=16),
+                        )
                     )
-                    session.add(User(username="kontakt@retrievershop.pl", password=hashed_password))
 
 
 def record_purchase(

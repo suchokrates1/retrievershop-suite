@@ -26,9 +26,9 @@ def messages(app, monkeypatch):
         yield sent
 
 
-def _size(category, series, color, size="Uniwersalny", quantity=5):
+def _size(category, series, color, size="Uniwersalny", quantity=5, brand="Truelove"):
     with get_session() as db:
-        product = Product(category=category, brand="Truelove", series=series, color=color)
+        product = Product(category=category, brand=brand, series=series, color=color)
         db.add(product)
         db.flush()
         ps = ProductSize(product_id=product.id, size=size, quantity=quantity, stock_value=quantity * 10)
@@ -94,6 +94,24 @@ def test_formy_kolorow_z_ofert(messages, title, category, series, color, size):
     _size(category, series, "Czarny", size)
     wanted = _size(category, series, color, size)
     assert _match(title) == wanted
+
+
+def test_smycz_active_pro_bierze_rozmiar_z_opisu_psa(messages):
+    medium = _size("Smycz", "Active Pro+", "bananowa", "M")
+    large = _size("Smycz", "Active Pro+", "bananowa", "L")
+    title = "Smycz przepinana dla {} psa Truelove Active Pro+ 250 cm bananowa"
+    assert _match(title.format("średniego")) == medium
+    assert _match(title.format("dużego")) == large
+
+
+def test_linka_hexa_to_nie_smycz_handy(messages):
+    handy = _size("Smycz", "Handy", "czerwona")
+    red = _size("Linka", None, "czerwona", brand="Inna")
+    orange = _size("Linka", None, "pomarańczowa", brand="Inna")
+    title = "Smycz treningowa wodoodporna dla średniego psa Hexa 13mm, "
+    assert _match(title + "5m czerwona") == red
+    assert _match(title + "5m)pomarańczowa") == orange
+    assert _match("Smycz automatyczna dla średniego psa Truelove Handy 5 metrów M czerwona") == handy
 
 
 def test_bez_koloru_tylko_jednoznaczny_produkt(messages):
