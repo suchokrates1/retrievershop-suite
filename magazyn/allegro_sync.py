@@ -331,10 +331,11 @@ def sync_offers():
             # Move to next page
             offset += limit
 
-        # Oznacz oferty ktorych nie ma w API jako ENDED
+        # Oznacz oferty ktorych nie ma w API jako ENDED. Lista z API zawiera
+        # tez wstrzymane, wiec brak wstrzymanej znaczy, ze ja usunieto.
         if synced_offer_ids:
             stale_offers = session.query(AllegroOffer).filter(
-                AllegroOffer.publication_status == "ACTIVE",
+                AllegroOffer.publication_status.in_(("ACTIVE", "INACTIVE")),
                 ~AllegroOffer.offer_id.in_(synced_offer_ids)
             ).all()
             for stale in stale_offers:
