@@ -142,7 +142,7 @@ add_action('wp_head', static function () {
 .rs-cf__textarea{min-height:120px;resize:vertical}
 .rs-cf__input:focus,.rs-cf__textarea:focus{outline:2px solid rgba(196,92,62,.35);border-color:var(--rs-accent,#C45C3E)}
 .rs-cf__submit{
-  appearance:none;border:0;border-radius:10px;min-height:48px;padding:0 18px;
+  appearance:none;border:0;border-radius:25px;min-height:48px;padding:0 18px;
   background:var(--rs-accent,#C45C3E);color:#FFFCFA;font-weight:600;font-family:Poppins,sans-serif;
   font-size:14px;cursor:pointer;transition:background .18s ease, transform .18s ease;
 }
