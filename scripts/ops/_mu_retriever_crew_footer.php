@@ -7,7 +7,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-const RS_COMPANY_NIP = '6912540707';
+const RS_COMPANY_NIP = '6922540707';
 const RS_COMPANY_NAME = 'Alexandra Kaługa';
 const RS_COMPANY_ADDRESS = 'Wrocławska 15/7, 59-220 Legnica';
 const RS_COMPANY_PHONE = '782 865 895';

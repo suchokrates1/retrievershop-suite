@@ -59,6 +59,15 @@ function rs_home_resolve_products(array $items, int $limit = 12): array {
     return $out;
 }
 
+/** Produkty pokazane juz w Bestsellerach; Nowosci ich nie powtarzaja. */
+function rs_home_shown_ids(?array $add = null): array {
+    static $ids = [];
+    if ($add !== null) {
+        $ids = array_merge($ids, $add);
+    }
+    return $ids;
+}
+
 function rs_home_card_html(WC_Product $p): string {
     $url = esc_url(get_permalink($p->get_id()));
     $name = esc_html($p->get_name());
@@ -124,6 +133,7 @@ function rs_home_bestsellers_html($atts = []): string {
             }
         }
     }
+    rs_home_shown_ids(array_map(static fn($p) => $p->get_id(), $products));
     return rs_home_rail_html($products, 'Bestsellery');
 }
 
@@ -132,17 +142,19 @@ function rs_home_new_delivery_html($atts = []): string {
     $limit = max(8, min(16, (int) $atts['limit']));
     $data = rs_home_fetch_json('/api/shop-trust/latest-delivery?limit=' . ($limit + 8));
     $items = is_array($data) ? ($data['items'] ?? []) : [];
+    $shown = rs_home_shown_ids();
+    $items = array_filter($items, static fn($i) => !in_array((int) ($i['woo_product_id'] ?? 0), $shown, true));
     $products = rs_home_resolve_products($items, $limit);
     if (count($products) < $limit) {
         $ids = wc_get_products([
             'status' => 'publish',
-            'limit' => $limit * 2,
+            'limit' => $limit * 2 + count($shown),
             'orderby' => 'date',
             'order' => 'DESC',
             'stock_status' => 'instock',
             'return' => 'ids',
         ]);
-        $seen = array_map(static fn($p) => $p->get_id(), $products);
+        $seen = array_merge($shown, array_map(static fn($p) => $p->get_id(), $products));
         foreach ($ids as $id) {
             if (in_array($id, $seen, true)) {
                 continue;
@@ -155,6 +167,10 @@ function rs_home_new_delivery_html($atts = []): string {
                 break;
             }
         }
+    }
+    if (count($products) < 5) {
+        // Za malo nowosci: chowamy sekcje razem z naglowkiem.
+        return '<style>.elementor-element-8bbb2f0,.elementor-element-b0a9791{display:none!important}</style>';
     }
     return rs_home_rail_html($products, 'Nowości');
 }
@@ -185,8 +201,8 @@ add_action('wp_head', static function () {
 .rs-home-card__price .amount{color:var(--rs-accent,#C45C3E)}
 .rs-home-card__price del{opacity:.45;font-weight:500;margin-right:2px;font-size:13px}
 .rs-home-card__price ins{text-decoration:none}
-.rs-home-rail__nav{position:absolute;top:44%;transform:translateY(-50%);z-index:3;width:36px;height:36px;border:0;border-radius:999px;background:rgba(26,51,51,.92);color:#fff;font-size:22px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .25s ease,transform .25s ease,background .2s ease;box-shadow:0 6px 16px rgba(0,0,0,.16)}
-.rs-home-rail:hover .rs-home-rail__nav,.rs-home-rail:focus-within .rs-home-rail__nav{opacity:.95}
+.rs-home-rail__nav{position:absolute;top:44%;transform:translateY(-50%);z-index:3;width:36px;height:36px;border:0;border-radius:999px;background:rgba(26,51,51,.92);color:#fff;font-size:22px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.9;transition:opacity .25s ease,transform .25s ease,background .2s ease;box-shadow:0 6px 16px rgba(0,0,0,.16)}
+.rs-home-rail:hover .rs-home-rail__nav,.rs-home-rail:focus-within .rs-home-rail__nav{opacity:1}
 .rs-home-rail__nav:hover{background:var(--rs-forest,#17383E);transform:translateY(-50%) scale(1.05)}
 .rs-home-rail__nav--prev{left:2px}
 .rs-home-rail__nav--next{right:2px}
@@ -271,24 +287,8 @@ add_action('wp_footer', static function () {
       btn.addEventListener("click", function(e){
         e.preventDefault();
         go(track, parseInt(btn.getAttribute("data-dir")||"1",10));
-        restart();
       });
     });
-
-    var timer=null, paused=false;
-    function tick(){ if(!paused) go(track, 1); }
-    function restart(){
-      if(timer) clearInterval(timer);
-      timer=setInterval(tick, 4800);
-    }
-    function pause(){ paused=true; }
-    function resume(){ paused=false; }
-    rail.addEventListener("mouseenter", pause);
-    rail.addEventListener("mouseleave", resume);
-    rail.addEventListener("focusin", pause);
-    rail.addEventListener("focusout", resume);
-    track.addEventListener("touchstart", pause, {passive:true});
-    track.addEventListener("touchend", function(){ setTimeout(resume, 2800); }, {passive:true});
 
     // Wskaznik przejmujemy dopiero przy przeciaganiu; wczesniej klik nie trafial w link karty.
     var down=false, startX=0, startLeft=0, moved=false, captured=false;
@@ -299,7 +299,6 @@ add_action('wp_footer', static function () {
       down=true; moved=false; startX=e.clientX; startLeft=track.scrollLeft;
       track.classList.add("is-dragging");
       captured=false;
-      pause();
     });
     track.addEventListener("pointermove", function(e){
       if(!down) return;
@@ -318,15 +317,12 @@ add_action('wp_footer', static function () {
         var target=Math.round(track.scrollLeft/step)*step;
         animateTo(track, Math.max(0, Math.min(target, maxScroll(track))), 520);
       }
-      setTimeout(resume, 2200);
     }
     track.addEventListener("pointerup", endDrag);
     track.addEventListener("pointercancel", endDrag);
     track.addEventListener("click", function(e){
       if(moved){ e.preventDefault(); e.stopPropagation(); }
     }, true);
-
-    if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches) restart();
   });
 })();
 </script>';
