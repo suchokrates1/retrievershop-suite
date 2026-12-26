@@ -9,6 +9,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Callable, Dict, Optional
 
 from ..db import TWOPLACES, get_session
+from ..domain.offer_mapping import is_confirmed
+from ..domain.product_codes import find_size_by_code
 from ..domain.returns import (
     RETURN_STATUS_COMPLETED,
     RETURN_STATUS_DELIVERED,
@@ -68,7 +70,7 @@ def _find_product_size_for_return_item(db, return_record: Return, item: dict) ->
 
     ean = (item.get("ean") or "").strip()
     if ean:
-        product_size = db.query(ProductSize).filter(ProductSize.barcode == ean).first()
+        product_size = find_size_by_code(db, ean)
         if product_size:
             return product_size
 
@@ -98,7 +100,7 @@ def _find_product_size_for_return_item(db, return_record: Return, item: dict) ->
         allegro_offer = (
             db.query(AllegroOffer).filter(AllegroOffer.offer_id == offer_id).first()
         )
-        if allegro_offer and allegro_offer.product_size_id:
+        if is_confirmed(allegro_offer):
             product_size = _product_size_by_id(db, allegro_offer.product_size_id)
             if product_size:
                 logger.info(

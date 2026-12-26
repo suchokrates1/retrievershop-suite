@@ -10,6 +10,7 @@ from typing import List, Optional, NamedTuple, Tuple
 
 from sqlalchemy.orm import Session
 
+from ..domain.product_codes import find_size_by_code
 from ..models.products import Product, ProductSize
 
 
@@ -41,7 +42,7 @@ class ProductSizeRepository:
         """Znajdz rozmiar produktu po kodzie kreskowym (EAN)."""
         if not barcode:
             return None
-        return self.db.query(ProductSize).filter(ProductSize.barcode == barcode).first()
+        return find_size_by_code(self.db, barcode)
     
     def find_by_product_and_size(
         self, 
@@ -60,7 +61,8 @@ class ProductSizeRepository:
     
     def get_info_by_barcode(self, barcode: str) -> Optional[ProductSizeInfo]:
         """Pobierz informacje o rozmiarze produktu po kodzie kreskowym."""
-        if not barcode:
+        found = self.find_by_barcode(barcode)
+        if found is None:
             return None
         result = (
             self.db.query(
@@ -73,7 +75,7 @@ class ProductSizeRepository:
                 ProductSize.quantity,
             )
             .join(Product, ProductSize.product_id == Product.id)
-            .filter(ProductSize.barcode == barcode)
+            .filter(ProductSize.id == found.id)
             .first()
         )
         if result:

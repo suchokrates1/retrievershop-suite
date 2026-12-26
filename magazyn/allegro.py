@@ -20,6 +20,7 @@ from .db import get_session
 from .models.allegro import AllegroOffer
 from .models.products import ProductSize
 from .allegro_sync import sync_offers
+from .domain import offer_mapping
 from .settings_store import SettingsPersistenceError, settings_store
 from .env_tokens import update_allegro_tokens
 from .auth import login_required
@@ -337,14 +338,12 @@ def link_offer(offer_id):
                     db.query(ProductSize).filter_by(id=product_size_id).first()
                 )
                 if product_size:
-                    offer.product_size_id = product_size.id
-                    offer.product_id = product_size.product_id
+                    offer_mapping.confirm_offer(db, offer, product_size)
                     flash("Powiązano ofertę z pozycją magazynową", "success")
                 else:
                     flash("Nie znaleziono rozmiaru produktu o podanym ID", "error")
             else:
-                offer.product_size_id = None
-                offer.product_id = None
+                offer_mapping.clear_mapping(offer)
                 flash("Usunięto powiązanie z magazynem", "info")
             return redirect(url_for("allegro.offers_and_prices"))
 

@@ -151,6 +151,10 @@ def _build_sizes_data(db, product_id: int, sorted_sizes) -> list[dict[str, Any]]
                 "size": product_size.size,
                 "quantity": product_size.quantity,
                 "barcode": product_size.barcode,
+                "codes": [
+                    {"id": extra.id, "code": extra.code}
+                    for extra in sorted(product_size.codes, key=lambda extra: extra.code)
+                ],
                 "purchase_price": latest_batch.price if latest_batch else None,
                 "avg_purchase_price": avg_price,
             }

@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-start gap-4 flex-wrap mb-4">
+    <div>
+        <h1 class="mb-1">Potwierdzanie ofert</h1>
+        <p class="text-sm text-base-content/70 mb-0 max-w-2xl">
+            Stan schodzi tylko z potwierdzonych ofert albo po zgodnym kodzie EAN. Wskaż, który rozmiar sprzedaje każda z tych ofert.
+        </p>
+    </div>
+    <a href="{{ url_for('allegro.offers_and_prices') }}" class="btn btn-outline btn-sm">Wszystkie oferty</a>
+</div>
+
+{% macro hidden_fields() %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="status" value="{{ status_filter }}">
+{% endmacro %}
+
+<datalist id="warehouse-sizes">
+    {% for item in inventory %}
+    <option value="{{ item.id }} | {{ item.label }}">{{ item.extra }}</option>
+    {% endfor %}
+</datalist>
+
+{% if items %}
+<section class="mb-6" aria-labelledby="unresolved-heading">
+    <h2 id="unresolved-heading" class="text-lg font-semibold mb-2" style="text-align: left">Pozycje zamówień do wyjaśnienia ({{ items|length }})</h2>
+    <div class="space-y-2">
+        {% for item in items %}
+        <div class="rounded-box border border-base-300 p-3 flex items-center justify-between gap-3 flex-wrap">
+            <div class="min-w-0">
+                <div class="font-semibold">{{ item.name }} <span class="font-normal">x{{ item.quantity }}</span></div>
+                <div class="text-sm text-base-content/70">
+                    <a class="link" href="{{ url_for('orders.order_detail', order_id=item.order_id) }}">{{ item.order_id }}</a>
+                    {% if item.shipped %}
+                    - spakowane, stan nie został zdjęty
+                    {% elif item.auction_id %}
+                    - wystarczy potwierdzić ofertę {{ item.auction_id }}
+                    {% endif %}
+                </div>
+            </div>
+            {% if item.shipped %}
+            <form method="post" action="{{ url_for('offer_mapping.review_item', item_id=item.id) }}" class="mb-0">
+                {{ hidden_fields() }}
+                <button type="submit" class="btn btn-sm btn-outline">Zdjęte ręcznie</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('offer_mapping.assign_item', item_id=item.id) }}" class="flex gap-2 mb-0">
+                {{ hidden_fields() }}
+                <input type="text" name="product_size_id" list="warehouse-sizes" class="input input-bordered input-sm w-64" placeholder="Szukaj rozmiaru" aria-label="Rozmiar dla pozycji {{ item.name }}" autocomplete="off" required>
+                <button type="submit" class="btn btn-sm btn-outline">Przypisz</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+<div class="flex gap-2 flex-wrap mb-3">
+    <a href="{{ url_for('offer_mapping.index') }}" class="badge badge-primary {{ '' if not status_filter else 'badge-outline' }}">Wszystkie: {{ total }}</a>
+    {% for key, label in status_labels.items() %}
+    <a href="{{ url_for('offer_mapping.index', status=key) }}" class="badge badge-primary {{ '' if status_filter == key else 'badge-outline' }}">{{ label }}: {{ counts[key] }}</a>
+    {% endfor %}
+    {% if paused_count %}
+    <a href="{{ url_for('offer_mapping.index', status='paused') }}" class="badge badge-neutral {{ '' if status_filter == 'paused' else 'badge-outline' }}">Wstrzymane: {{ paused_count }}</a>
+    {% endif %}
+</div>
+
+<div class="space-y-3">
+    {% for offer in offers %}
+    <article class="rounded-box border border-base-300 p-4">
+        <div class="flex items-start justify-between gap-3 flex-wrap">
+            <div class="min-w-0">
+                <h2 class="font-semibold text-base mb-1" style="text-align: left">{{ offer.title }}</h2>
+                <div class="text-sm text-base-content/70">
+                    <a class="link" href="https://allegro.pl/oferta/{{ offer.offer_id }}" target="_blank" rel="noopener">{{ offer.offer_id }}</a>
+                    · EAN: {{ offer.ean or 'brak' }}{% if offer.paused %} · oferta wstrzymana{% endif %}
+                </div>
+            </div>
+            <span class="badge {{ 'badge-error' if offer.status == 'conflict' else 'badge-warning text-warning-content' }}">{{ status_labels[offer.status] }}</span>
+        </div>
+        <p class="text-sm my-2">{{ offer.reason }}</p>
+        {% set form_id = 'offer-' ~ offer.offer_id %}
+        {% if offer.can_learn_code %}
+        <label class="flex items-center gap-2 text-sm mb-2">
+            <input type="checkbox" name="learn_code" value="1" class="checkbox checkbox-sm" form="{{ form_id }}">
+            Zapamiętaj kod {{ offer.ean }} dla wybranego rozmiaru
+        </label>
+        {% endif %}
+        <form id="{{ form_id }}" method="post" action="{{ url_for('offer_mapping.confirm', offer_id=offer.offer_id) }}" class="flex flex-col gap-2 mb-0">
+            {{ hidden_fields() }}
+            {% for option in offer.suggestions %}
+            <label class="flex items-start gap-2">
+                <input type="radio" name="suggested_size" value="{{ option.id }}" class="radio radio-sm mt-0.5" data-suggestion>
+                <span>{{ option.label }} <span class="text-sm text-base-content/70">({{ option.origins|join(', ') }})</span></span>
+            </label>
+            {% endfor %}
+            <div class="flex gap-2 flex-wrap">
+                <input type="text" name="product_size_id" list="warehouse-sizes" class="input input-bordered input-sm grow max-w-xl" placeholder="{{ 'Albo wyszukaj inny rozmiar' if offer.suggestions else 'Wyszukaj rozmiar' }}" aria-label="Rozmiar dla oferty {{ offer.title }}" autocomplete="off" required data-size-input>
+                <button type="submit" class="btn btn-sm btn-primary">Potwierdź</button>
+            </div>
+        </form>
+    </article>
+    {% else %}
+    <div class="rounded-box border border-dashed border-base-300 p-6 text-center text-base-content/70">
+        Wszystkie oferty z tej grupy są potwierdzone.
+    </div>
+    {% endfor %}
+</div>
+
+<script>
+// Wybor podpowiedzi wpisuje rozmiar do pola, ktore trafia na serwer.
+document.querySelectorAll('[data-suggestion]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+        const input = radio.form.querySelector('[data-size-input]');
+        const option = document.querySelector(`#warehouse-sizes option[value^="${radio.value} |"]`);
+        input.value = option ? option.value : radio.value;
+    });
+});
+document.querySelectorAll('article [data-size-input]').forEach((input) => {
+    input.addEventListener('input', () => {
+        input.form.querySelectorAll('[data-suggestion]').forEach((radio) => { radio.checked = false; });
+    });
+});
+</script>
+{% endblock %}

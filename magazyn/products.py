@@ -26,6 +26,7 @@ from .domain.inventory import (
     update_quantity as inventory_update_quantity,
 )
 from .domain.invoice_import import _parse_pdf
+from .domain.product_codes import find_size_by_code
 from .domain.products import (
     _to_decimal,
     _to_int,
@@ -37,7 +38,6 @@ from .domain.products import (
 from .forms import AddItemForm, ProductEditForm
 from .auth import login_required
 from .constants import ALL_SIZES
-from .models.products import ProductSize
 from .services.invoice_confirm import confirm_invoice_submission
 from .services.invoice_matching import match_invoice_rows
 from .services.product_detail import (
@@ -418,7 +418,7 @@ def add_delivery():
                 # First try to match by EAN
                 if ean:
                     with get_session() as db:
-                        ps = db.query(ProductSize).filter(ProductSize.barcode == ean).first()
+                        ps = find_size_by_code(db, ean)
                         if ps:
                             # Found by EAN - use this product size
                             record_delivery(

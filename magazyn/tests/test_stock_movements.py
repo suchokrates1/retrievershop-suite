@@ -7,12 +7,11 @@ import pytest
 
 from magazyn.db import get_session
 from magazyn.domain.inventory import ensure_fulfilled_order_sale
-from magazyn.models.allegro import AllegroOffer
 from magazyn.models.orders import Order, OrderProduct
 from magazyn.models.products import Product, ProductSize, Sale
 from magazyn.models.returns import Return
 from magazyn.parsing import parse_product_info
-from magazyn.services.order_sync import match_offer_link, match_product_to_warehouse
+from magazyn.services.order_sync import match_product_to_warehouse
 from magazyn.services.return_stock import restore_stock_for_return
 
 BELT = "Pas samochodowy dla psa Truelove Premium"
@@ -57,7 +56,8 @@ def _order(name, ps_id=None, auction_id=None, created=None, order_id="allegro_1"
         db.add(order)
         db.flush()
         db.add(OrderProduct(order_id=order_id, name=name, quantity=1,
-                            product_size_id=ps_id, auction_id=auction_id))
+                            product_size_id=ps_id, auction_id=auction_id,
+                            match_source="manual" if ps_id else None))
     return order_id
 
 
@@ -106,17 +106,6 @@ def test_bez_koloru_tylko_jednoznaczny_produkt(messages):
 def test_seria_nie_laczy_roznych_kategorii(messages):
     _size("Amortyzator", "Premium", "Czarny")
     assert _match(f"{BELT} czarny") is None
-
-
-def test_powiazanie_oferty_z_kontrola_kategorii(messages):
-    collar = _size("Obroża", "Active", "limonkowy", "3XL")
-    vest = _size("Kamizelka", "Chłodząca", "żółta", "M")
-    with get_session() as db:
-        db.add(AllegroOffer(offer_id="10", title="a", price=1, product_size_id=collar))
-        db.add(AllegroOffer(offer_id="11", title="b", price=1, product_size_id=vest))
-    with get_session() as db:
-        assert match_offer_link(db, "10", "Obroża dla psa Truelove Active 3XL żółta").id == collar
-        assert match_offer_link(db, "11", "Kapok kamizelka ratunkowa Truelove Dive M żółta") is None
 
 
 def test_stan_schodzi_z_powiazania_pozycji(messages):
