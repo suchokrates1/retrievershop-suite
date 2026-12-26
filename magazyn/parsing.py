@@ -90,6 +90,9 @@ CATEGORY_KEYWORDS: list[tuple[str, str, str | None, int]] = [
     ("torebka", "Saszetki dla psa", None, 2),
     ("przysmaki", "Saszetki dla psa", None, 1),
     ("smycz automatyczna", "Smycz dla psa", "Handy", 2),
+    # Linka Hexa jest w ofertach nazywana smycza treningowa.
+    ("smycz treningowa", "Linka dla psa", None, 2),
+    ("linka treningowa", "Linka dla psa", None, 2),
     ("obroza", "Obroża dla psa", None, 1),
     ("smycz", "Smycz dla psa", None, 1),
     ("szelki", "Szelki dla psa", None, 0),
@@ -310,7 +313,7 @@ def parse_offer_title(title: str) -> tuple[str, str, str]:
     # Usun oznaczenia długości smyczy (np. "5 metrów") - nie są rozmiarem
     title = re.sub(r'\b\d+(?:[.,]\d+)?\s*metr\w*\b', '', title, flags=re.IGNORECASE).strip()
 
-    words = [word for word in (title or "").strip().split() if word]
+    words = [word for word in re.sub(r"[()]", " ", title).split() if word]
     size_lookup = {size.upper(): size for size in ALL_SIZES}
     for alias, canonical in SIZE_ALIASES.items():
         size_lookup[alias.upper()] = canonical
@@ -355,6 +358,14 @@ def parse_offer_title(title: str) -> tuple[str, str, str]:
         name = " ".join(remaining_words).strip()
         name = normalize_product_title_fragment(name)
         name = resolve_product_alias(name)
+
+    if not size and "Active Pro+" in detected_name:
+        # Oferty Active Pro+ podaja rozmiar tylko opisem psa.
+        plain_title = _strip_diacritics(title.lower())
+        if "sredniego psa" in plain_title:
+            size = "M"
+        elif "duzego psa" in plain_title:
+            size = "L"
 
     if not size:
         size = "Uniwersalny"
