@@ -7,7 +7,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-const RS_COMPANY_NIP = '6912540707';
+const RS_COMPANY_NIP = '6922540707';
 const RS_COMPANY_NAME = 'Alexandra Kaługa';
 const RS_COMPANY_ADDRESS = 'Wrocławska 15/7, 59-220 Legnica';
 const RS_COMPANY_PHONE = '782 865 895';
@@ -197,7 +197,7 @@ add_action('wp_head', static function () {
 .rs-footer-contact li{display:flex;align-items:flex-start;gap:10px;margin:0;line-height:1.35;color:inherit}
 .rs-footer-contact a{color:inherit;text-decoration:none}
 .rs-footer-contact a:hover{color:var(--rs-accent,#C45C3E);text-decoration:underline}
-.rs-footer-contact__icon{flex:0 0 22px;width:22px;height:22px;margin-top:1px;color:var(--theme-palette-color-1,#C45C3E);opacity:.95}
+.rs-footer-contact__icon{flex:0 0 22px;width:22px;height:22px;margin-top:1px;color:var(--rs-accent-on-dark,#F0A285);opacity:.95}
 .rs-footer-contact__icon svg{width:22px;height:22px;display:block}
 .rs-footer-contact__label{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
 .rs-footer-contact__val{display:block;font-size:14px}
