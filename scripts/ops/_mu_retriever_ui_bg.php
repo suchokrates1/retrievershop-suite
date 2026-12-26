@@ -669,7 +669,7 @@ body.home .elementor-element-fea9231 .elementor-button-text{white-space:nowrap}
 
 /* Pasek z warunkami zakupu pod pierwszym ekranem */
 body.home .rs-usp{list-style:none;margin:0 auto;padding:18px 20px;max-width:1330px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 28px;font-family:Poppins,sans-serif;font-size:15px;line-height:1.4;color:var(--rs-ink)}
-body.home .rs-usp li{margin:0}
+body.home .rs-usp li{margin:0;text-align:center}
 body.home .rs-usp strong{display:block;font-size:17px}
 @media (max-width:689px){
   body.home .rs-usp{grid-template-columns:minmax(0,1fr);padding:16px 23px}
@@ -698,6 +698,7 @@ body.home .rs-blog-card:is(:hover,:focus-visible){
   z-index:2;
 }
 body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible){background-color:#fff!important}
+body.home .elementor-element-3a2c791 a.karta.e-con:is(:hover,:focus-visible) :is(p,h2,h3,span,.elementor-widget-text-editor,.elementor-widget-container){color:var(--rs-accent)!important}
 body.home .elementor-element-3a2c791 .karta:is(:hover,:focus-visible) .ikona img,
 body.home .rs-home-card:is(:hover,:focus-visible) .rs-home-card__img,
 body.home .rs-blog-card:is(:hover,:focus-visible) .rs-blog-card__img{transform:scale(1.07)}
