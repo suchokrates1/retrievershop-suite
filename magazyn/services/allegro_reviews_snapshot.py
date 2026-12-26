@@ -56,6 +56,13 @@ def _normalize_comment(text: str) -> str:
     return text[:420]
 
 
+def _comment_text(raw: Any) -> str:
+    """Tresc komentarza: Allegro zwraca obiekt ``{"text": ...}``, dawniej sam tekst."""
+    if isinstance(raw, dict):
+        raw = raw.get("text")
+    return raw if isinstance(raw, str) else ""
+
+
 def fetch_reviews_with_comments(
     access_token: str | None = None,
     *,
@@ -84,7 +91,7 @@ def fetch_reviews_with_comments(
             break
 
         for item in ratings:
-            comment = _normalize_comment(str(item.get("comment") or ""))
+            comment = _normalize_comment(_comment_text(item.get("comment")))
             if len(comment) < 8:
                 continue
             login = str((item.get("buyer") or {}).get("login") or "")
