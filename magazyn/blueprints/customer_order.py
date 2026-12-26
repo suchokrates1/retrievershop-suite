@@ -52,7 +52,7 @@ def _get_current_status(order):
         last_log = (
             db.query(OrderStatusLog)
             .filter(OrderStatusLog.order_id == order.order_id)
-            .order_by(OrderStatusLog.timestamp.desc())
+            .order_by(OrderStatusLog.timestamp.desc(), OrderStatusLog.id.desc())
             .first()
         )
         if last_log:
@@ -136,7 +136,7 @@ def customer_order_page(token):
         logs = (
             db.query(OrderStatusLog)
             .filter(OrderStatusLog.order_id == order.order_id)
-            .order_by(OrderStatusLog.timestamp.asc())
+            .order_by(OrderStatusLog.timestamp.asc(), OrderStatusLog.id.asc())
             .all()
         )
         for log in logs:

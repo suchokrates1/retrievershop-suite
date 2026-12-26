@@ -241,9 +241,9 @@ def _cancel_stale_unpaid_orders():
         {"checked": int, "cancelled": int, "errors": int}
     """
     from .db import get_session
+    from .domain.order_status_query import latest_status_log_ids
     from .models.orders import OrderStatusLog
     from .services.order_status import add_order_status
-    from sqlalchemy import and_, func
 
     STALE_DAYS = 14
     stats = {"checked": 0, "cancelled": 0, "errors": 0}
@@ -252,25 +252,10 @@ def _cancel_stale_unpaid_orders():
     try:
         with get_session() as db:
             # Znajdz ostatni status kazdego zamowienia
-            latest_subq = (
-                db.query(
-                    OrderStatusLog.order_id,
-                    func.max(OrderStatusLog.timestamp).label("max_ts"),
-                )
-                .group_by(OrderStatusLog.order_id)
-                .subquery()
-            )
-
             stale = (
                 db.query(OrderStatusLog)
-                .join(
-                    latest_subq,
-                    and_(
-                        OrderStatusLog.order_id == latest_subq.c.order_id,
-                        OrderStatusLog.timestamp == latest_subq.c.max_ts,
-                    ),
-                )
                 .filter(
+                    OrderStatusLog.id.in_(latest_status_log_ids()),
                     OrderStatusLog.status == "nieoplacone",
                     OrderStatusLog.timestamp < cutoff,
                 )

@@ -30,7 +30,7 @@ def _order_reached_status(order_id: str, target_status: str, db) -> bool:
     logs = (
         db.query(OrderStatusLog)
         .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp))
+        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
         .all()
     )
     for log in logs:
