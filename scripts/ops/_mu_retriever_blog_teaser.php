@@ -41,9 +41,10 @@ function rs_blog_thumb_url(int $post_id, string $size = 'large'): string {
  * Build metro mosaic from an existing WP_Query (e.g. main posts archive).
  */
 function rs_blog_metro_from_query(WP_Query $q): string {
-    if (!$q->have_posts()) {
-        return '';
-    }
+    return rs_blog_metro_render_tiles(rs_blog_tiles($q));
+}
+
+function rs_blog_tiles(WP_Query $q): array {
 
     $tiles = [];
     while ($q->have_posts()) {
@@ -61,7 +62,7 @@ function rs_blog_metro_from_query(WP_Query $q): string {
     // Don't wp_reset_postdata() when using main query mid-template — reset after render.
     wp_reset_postdata();
 
-    return rs_blog_metro_render_tiles($tiles);
+    return $tiles;
 }
 
 /**
@@ -79,22 +80,23 @@ function rs_blog_metro_html(int $limit = 24): string {
     return rs_blog_metro_from_query($q);
 }
 
+/** Jeden kafel wpisu: strona Blog i karuzela na stronie glownej. */
+function rs_blog_tile_html(array $t, string $mod): string {
+    return '<a class="rs-metro__item rs-metro__item--' . esc_attr($mod) . '" href="' . esc_url($t['url']) . '">'
+        . '<span class="rs-metro__bg" style="background-image:url(' . esc_url($t['img']) . ')"></span>'
+        . '<span class="rs-metro__shade" aria-hidden="true"></span>'
+        . '<span class="rs-metro__content">'
+        . '<time class="rs-metro__date" datetime="' . esc_attr($t['date_c']) . '">' . esc_html($t['date']) . '</time>'
+        . '<span class="rs-metro__title">' . esc_html($t['title']) . '</span>'
+        . '<span class="rs-metro__excerpt">' . esc_html($t['excerpt']) . '</span>'
+        . '</span></a>';
+}
+
 /** @param list<array{url:string,img:string,title:string,date:string,date_c:string,excerpt:string}> $tiles */
 function rs_blog_metro_render_tiles(array $tiles): string {
     if (!$tiles) {
         return '';
     }
-
-    $tile_html = static function (array $t, string $mod): string {
-        return '<a class="rs-metro__item rs-metro__item--' . esc_attr($mod) . '" href="' . esc_url($t['url']) . '">'
-            . '<span class="rs-metro__bg" style="background-image:url(' . esc_url($t['img']) . ')"></span>'
-            . '<span class="rs-metro__shade" aria-hidden="true"></span>'
-            . '<span class="rs-metro__content">'
-            . '<time class="rs-metro__date" datetime="' . esc_attr($t['date_c']) . '">' . esc_html($t['date']) . '</time>'
-            . '<span class="rs-metro__title">' . esc_html($t['title']) . '</span>'
-            . '<span class="rs-metro__excerpt">' . esc_html($t['excerpt']) . '</span>'
-            . '</span></a>';
-    };
 
     // A → B (mirror) → C (3 equal) → A…
     $blocks = '';
@@ -106,34 +108,34 @@ function rs_blog_metro_render_tiles(array $tiles): string {
         if ($phase === 0) {
             $blocks .= '<div class="rs-metro__block rs-metro__block--a">';
             if ($left >= 1) {
-                $blocks .= $tile_html($tiles[$i++], 'large');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'large');
             }
             $blocks .= '<div class="rs-metro__stack">';
             if ($i < $n) {
-                $blocks .= $tile_html($tiles[$i++], 'small');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'small');
             }
             if ($i < $n) {
-                $blocks .= $tile_html($tiles[$i++], 'small');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'small');
             }
             $blocks .= '</div></div>';
         } elseif ($phase === 1) {
             $blocks .= '<div class="rs-metro__block rs-metro__block--b">';
             $blocks .= '<div class="rs-metro__stack">';
             if ($i < $n) {
-                $blocks .= $tile_html($tiles[$i++], 'small');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'small');
             }
             if ($i < $n) {
-                $blocks .= $tile_html($tiles[$i++], 'small');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'small');
             }
             $blocks .= '</div>';
             if ($i < $n) {
-                $blocks .= $tile_html($tiles[$i++], 'large');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'large');
             }
             $blocks .= '</div>';
         } else {
             $blocks .= '<div class="rs-metro__block rs-metro__block--c">';
             for ($k = 0; $k < 3 && $i < $n; $k++) {
-                $blocks .= $tile_html($tiles[$i++], 'third');
+                $blocks .= rs_blog_tile_html($tiles[$i++], 'third');
             }
             $blocks .= '</div>';
         }
@@ -196,7 +198,7 @@ add_action('pre_get_posts', static function ($q) {
 
 add_shortcode('rs_blog_teaser', static function ($atts = []) {
     $atts = shortcode_atts([
-        'limit' => '3',
+        'limit' => '9',
         'title' => 'Blog',
         'subtitle' => 'Porady, zdjęcia z terenu i historie z Retriever Shop.',
         'more' => 'Zobacz wszystkie wpisy',
@@ -205,22 +207,29 @@ add_shortcode('rs_blog_teaser', static function ($atts = []) {
     $q = new WP_Query([
         'post_type' => 'post',
         'post_status' => 'publish',
-        'posts_per_page' => max(1, min(6, (int) $atts['limit'])),
+        'posts_per_page' => max(1, min(12, (int) $atts['limit'])),
         'ignore_sticky_posts' => true,
     ]);
     if (!$q->have_posts()) {
         return '';
     }
 
-    // Te same kafle co na stronie Blog.
+    // Male kafle ze strony Blog, ulozone w karuzele.
+    $cards = '';
+    foreach (rs_blog_tiles($q) as $t) {
+        $cards .= rs_blog_tile_html($t, 'small');
+    }
     return '<section class="rs-blog-teaser" aria-label="Blog">'
         . '<header class="rs-blog-teaser__head">'
         . '<div><h2 class="rs-blog-teaser__title">' . esc_html($atts['title']) . '</h2>'
         . '<p class="rs-blog-teaser__sub">' . esc_html($atts['subtitle']) . '</p></div>'
         . '<a class="rs-blog-teaser__btn" href="' . esc_url(rs_blog_url()) . '">' . esc_html($atts['more']) . '</a>'
         . '</header>'
-        . rs_blog_metro_from_query($q)
-        . '</section>';
+        . '<div class="rs-blog-rail" data-rs-blog-rail>'
+        . '<button type="button" class="rs-home-rail__nav rs-home-rail__nav--prev" aria-label="Poprzednie wpisy" data-dir="-1">‹</button>'
+        . '<div class="rs-blog-rail__track">' . $cards . '</div>'
+        . '<button type="button" class="rs-home-rail__nav rs-home-rail__nav--next" aria-label="Następne wpisy" data-dir="1">›</button>'
+        . '</div></section>';
 });
 
 add_action('wp_head', static function () {
@@ -236,7 +245,17 @@ add_action('wp_head', static function () {
 .rs-blog-teaser__btn{flex:0 0 auto;display:inline-block;padding:15px 30px;border-radius:25px;background:var(--rs-accent,#B04C30);color:var(--rs-on-accent,#FFFCFA);font-weight:500;line-height:1.5;text-decoration:none;transition:background-color .25s ease,transform .25s ease,box-shadow .25s ease}
 .rs-blog-teaser__btn:hover{background:#8A3820;color:var(--rs-on-accent,#FFFCFA);transform:translateY(-2px);box-shadow:0 10px 22px rgba(23,56,62,.24)}
 .rs-blog-teaser__btn:focus-visible{outline:2px solid var(--rs-accent,#B04C30);outline-offset:3px}
-.rs-blog-teaser .rs-metro{max-width:none;margin:0;padding:0}
+.rs-blog-rail{position:relative;margin:-18px -20px -34px}
+.rs-blog-rail__track{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 24px)/3);gap:12px;padding:18px 20px 34px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 20px;scrollbar-width:none;cursor:grab}
+.rs-blog-rail__track::-webkit-scrollbar{display:none}
+.rs-blog-rail__track.is-dragging{cursor:grabbing;scroll-snap-type:none}
+.rs-blog-rail .rs-metro__item{aspect-ratio:1.42;height:auto;scroll-snap-align:start;user-select:none}
+.rs-blog-rail .rs-home-rail__nav{top:calc(50% - 8px)}
+.rs-blog-rail .rs-home-rail__nav--prev{left:6px}
+.rs-blog-rail .rs-home-rail__nav--next{right:6px}
+.rs-blog-rail .rs-home-rail__nav[disabled]{opacity:0!important;pointer-events:none}
+@media (max-width:900px){.rs-blog-rail__track{grid-auto-columns:calc((100% - 12px)/2)}.rs-blog-rail .rs-metro__excerpt{display:none}}
+@media (max-width:640px){.rs-blog-rail__track{grid-auto-columns:84%}}
 @media (max-width:640px){.rs-blog-teaser__head{flex-direction:column;text-align:center}}
 @media (prefers-reduced-motion:reduce){.rs-blog-teaser__btn{transition:none}.rs-blog-teaser__btn:hover{transform:none}}
 
@@ -336,3 +355,47 @@ body.blog .rs-blog-archive{width:100%}
 }
 </style>';
 }, 40);
+
+add_action('wp_footer', static function () {
+    if (is_admin() || !is_front_page()) {
+        return;
+    }
+    echo '<script id="rs-blog-rail-js">
+document.querySelectorAll("[data-rs-blog-rail]").forEach(function(rail){
+  var t=rail.querySelector(".rs-blog-rail__track"), nav=rail.querySelectorAll("button[data-dir]");
+  if(!t.children.length) return;
+  function step(){ return t.children[0].offsetWidth+12; }
+  function state(){
+    nav[0].disabled=t.scrollLeft<4;
+    nav[1].disabled=t.scrollLeft>t.scrollWidth-t.clientWidth-4;
+  }
+  nav.forEach(function(b){ b.addEventListener("click", function(){
+    var calm=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    t.scrollBy({left:step()*b.dataset.dir, behavior:calm?"auto":"smooth"});
+  }); });
+  t.addEventListener("scroll", state, {passive:true});
+  window.addEventListener("resize", state, {passive:true});
+  state();
+  var down=false, moved=false, x=0, left=0;
+  t.addEventListener("dragstart", function(e){ e.preventDefault(); });
+  t.addEventListener("pointerdown", function(e){
+    if(e.pointerType!=="mouse" || e.button) return;
+    down=true; moved=false; x=e.clientX; left=t.scrollLeft;
+  });
+  window.addEventListener("pointermove", function(e){
+    if(!down) return;
+    if(!moved && Math.abs(e.clientX-x)<5) return;
+    moved=true; t.classList.add("is-dragging"); t.scrollLeft=left-(e.clientX-x);
+  });
+  window.addEventListener("pointerup", function(){
+    if(!down) return;
+    down=false;
+    if(moved){
+      t.scrollTo({left:Math.round(t.scrollLeft/step())*step(), behavior:"smooth"});
+      setTimeout(function(){ t.classList.remove("is-dragging"); moved=false; }, 450);
+    }
+  });
+  t.addEventListener("click", function(e){ if(moved) e.preventDefault(); }, true);
+});
+</script>';
+}, 31);
