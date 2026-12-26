@@ -19,7 +19,8 @@ add_action('wp_head', static function () {
   --rs-muted:#5A6B6B;
   --rs-surface:#FFFCFA;
   --rs-surface-alt:#EEF2F1;
-  --rs-accent:#C45C3E;
+  --rs-accent:#B04C30;
+  --rs-accent-on-dark:#F0A285;
   --rs-accent-deep:#9E4A32;
   --rs-on-dark:#FFFCFA;
   --rs-on-accent:#FFFCFA;
@@ -637,6 +638,43 @@ body.home .elementor-element-ccde1c4 .elementor-widget-text-editor .elementor-wi
     margin:0 auto;
   }
 }
+
+/* ========== Homepage: jeden rytm sekcji ==========
+   Odstepy sekcji (72 / 56 / 48 px) sa w Elementorze; tu tylko zerujemy
+   wlasne marginesy blokow z shortcode, zeby sie do nich nie dodawaly. */
+body.home .rs-home-rail{margin:-10px auto -18px}
+body.home .rs-trust-stats{margin:0 auto}
+body.home .rs-blog-teaser{padding:0}
+body.home .rs-faq__item:last-child{margin-bottom:0}
+.rs-nl .rs-nl__field{margin:0!important}
+body.home .elementor-element-967b250{color:var(--rs-muted)!important}
+body.home .elementor-element-967b250 p{color:inherit!important}
+body.home .elementor-element-967b250 p:last-child,
+body.home .elementor-element-3a2c791 .karta p:last-child{margin-bottom:0}
+body.home .elementor-595 h2.elementor-heading-title,
+body.home .rs-rev__title,
+body.home .rs-blog-teaser__title{
+  font-family:Poppins,sans-serif!important;
+  font-size:clamp(30px,3.4vw,40px)!important;
+  font-weight:700!important;
+  line-height:1.2!important;
+}
+body.home .elementor-595 .elementor-element-fea9231 .elementor-button,
+body.home .elementor-element-f950bb0 .rs-nl__submit{border-radius:25px!important}
+body.home .elementor-element-fea9231 .elementor-button-text{white-space:nowrap}
+
+/* Koral jest za ciemny na lesnej zieleni: fokus, najechanie i aktywna pozycja menu */
+.ct-footer a:focus-visible,
+#offcanvas a:focus-visible,
+#offcanvas button:focus-visible,
+body.home .elementor-element-09dd176 a:focus-visible,
+body.home .elementor-element-ae456a8 a:focus-visible,
+body.home .elementor-element-f950bb0 button:focus-visible,
+body.home .elementor-element-f950bb0 input:focus{outline-color:var(--rs-on-dark)!important}
+.hero-section .page-description a,
+.ct-footer a:hover,
+#offcanvas .mobile-menu .current-menu-item>a,
+#offcanvas .mobile-menu a:hover{color:var(--rs-accent-on-dark)!important}
 
 /* Woo / shop contrast: cart, checkout, filters, PDP */
 .woocommerce-cart .cart_totals .checkout-button,
