@@ -398,3 +398,23 @@ class TestStocktakeScanUI:
         page.wait_for_timeout(2000)
         # Karta powinna byc nadal schowana (nie bylo udanego skanu, Alpine x-show)
         assert page.is_hidden("#last-scan-card")
+        # Nieznany kod zostaje na liscie do wyjasnienia
+        assert "9999999999999" in page.inner_text("#unknown-scans")
+
+    def test_dodanie_produktu_bez_kodu(self, page: Page, live_server):
+        """Wybor z listy dolicza sztuke tak samo jak skan."""
+        port = live_server["port"]
+        st_id = live_server["stocktake_id"]
+
+        _login(page, port, live_server["app"])
+        page.goto(f"http://127.0.0.1:{port}/stocktake/{st_id}/scan")
+        page.wait_for_load_state("networkidle")
+        before = int(page.inner_text("#stat-total-scanned").strip())
+
+        page.select_option("#manual-product", index=1)
+        page.click("#btn-manual-add")
+        page.wait_for_selector("#last-scan-card", state="visible", timeout=5000)
+
+        assert SERIES in page.inner_text("#last-scan-product")
+        assert int(page.inner_text("#stat-total-scanned").strip()) == before + 1
+        assert page.is_hidden("#loading-overlay")

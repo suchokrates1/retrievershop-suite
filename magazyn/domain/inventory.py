@@ -202,6 +202,7 @@ def consume_order_stock(products: List[dict], order_id: str | None = None):
 
     woo_order = bool(order_id and is_woo_order(order_id))
     woo_fixed_applied = False
+    unmatched: List[str] = []
 
     for item in products or []:
         try:
@@ -262,16 +263,25 @@ def consume_order_stock(products: List[dict], order_id: str | None = None):
 
         with get_session() as db:
             ps = None
-            if barcode:
+            if item.get("product_size_id"):
+                # Powiazanie pozycji zamowienia (takze poprawione recznie)
+                # jest wazniejsze niz ponowne zgadywanie po nazwie.
+                ps = db.get(ProductSize, item["product_size_id"])
+            if not ps and barcode:
                 ps = (
                     db.query(ProductSize)
                     .filter_by(barcode=barcode)
                     .first()
                 )
             if not ps and name:
-                from ..services.order_sync import match_product_to_warehouse
+                from ..services.order_sync import (
+                    match_offer_link,
+                    match_product_to_warehouse,
+                )
 
-                ps = match_product_to_warehouse(db, name, color or "", size or "")
+                ps = match_product_to_warehouse(
+                    db, name, color or "", size or ""
+                ) or match_offer_link(db, item.get("auction_id"), item.get("name") or "")
                 if ps and barcode and not ps.barcode:
                     ps.barcode = barcode
                     db.commit()
@@ -291,6 +301,7 @@ def consume_order_stock(products: List[dict], order_id: str | None = None):
                 logger.warning(
                     "Unable to match product for order item: %s", item
                 )
+                unmatched.append(f"{item.get('name') or barcode} x{qty}")
                 placeholder = (
                     db.query(Product)
                     .filter_by(name="Unknown")
@@ -311,6 +322,23 @@ def consume_order_stock(products: List[dict], order_id: str | None = None):
                     commission_fee=Decimal("0.00"),
                     order_id=order_id,
                 )
+
+    if unmatched:
+        _alert_unmatched(order_id, unmatched)
+
+
+def _alert_unmatched(order_id: str | None, names: List[str]) -> None:
+    """Sprzedaz bez zdjecia stanu nie moze przejsc niezauwazona."""
+    from ..notifications import send_messenger
+
+    try:
+        send_messenger(
+            f"[STAN NIE ZDJETY] Zamowienie {order_id or '-'}\n"
+            f"Nie rozpoznano produktu: {', '.join(names)}\n"
+            "Zdejmij te sztuki ze stanu recznie."
+        )
+    except Exception:
+        logger.exception("Nie wyslano alertu o niezdjetym stanie dla %s", order_id)
 
 
 FULFILLMENT_STATUSES = frozenset(
@@ -345,6 +373,8 @@ def ensure_fulfilled_order_sale(order_id: str) -> bool:
                 "sku": row.sku,
                 "name": row.name,
                 "price_brutto": row.price_brutto,
+                "product_size_id": row.product_size_id,
+                "auction_id": row.auction_id,
             }
             for row in rows
         ]

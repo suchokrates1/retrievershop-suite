@@ -40,6 +40,10 @@
                     <td>
                         {% if log.scan_type == 'product' %}
                             <span class="badge badge-success">Produkt</span>
+                        {% elif log.scan_type.startswith('stocktake_undone:') %}
+                            <span class="badge badge-warning">Remanent (cofnięty)</span>
+                        {% elif log.scan_type.startswith('stocktake:') %}
+                            <span class="badge badge-warning">Remanent</span>
                         {% else %}
                             <span class="badge badge-info">Etykieta</span>
                         {% endif %}
@@ -56,7 +60,7 @@
                     </td>
                     <td>
                         {% if log.success and log.result_data %}
-                            {% if log.scan_type == 'product' %}
+                            {% if log.scan_type == 'product' or log.scan_type.startswith('stocktake') %}
                                 <small>
                                     {{ log.result_data.name or '' }}
                                     {% if log.result_data.size %}<span class="text-base-content/60">| {{ log.result_data.size }}</span>{% endif %}

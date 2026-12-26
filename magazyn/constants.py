@@ -141,6 +141,12 @@ KNOWN_COLORS = [
     "fiolet",
     "stalowy rozowy",
     "stalowa roz",
+    "zieleń",
+    "pomarańcz",
+    "pomarańc",
+    "błękitny",
+    "błękitne",
+    "błękitna",
 ]
 
 # Regex rules used to normalize product titles and alias lookups.  The patterns

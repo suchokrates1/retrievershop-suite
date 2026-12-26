@@ -79,6 +79,16 @@ _COLOR_CANONICAL_MAP = {
     "limonkowy": "limonkowy",
     "limonkowe": "limonkowy",
     "limonkowa": "limonkowy",
+    "liliowy": "liliowy",
+    "liliowe": "liliowy",
+    "liliowa": "liliowy",
+    "bananowy": "bananowy",
+    "bananowe": "bananowy",
+    "bananowa": "bananowy",
+    "fiolet": "fioletowy",
+    "zielen": "zielony",
+    "stalowa zielen": "zielony",
+    "stalowy rozowy": "rozowy",
 }
 
 
@@ -127,6 +137,66 @@ def _color_matches(db_color: str, color_norm: str) -> bool:
     return _normalize_color_key(db_color) == color_norm
 
 
+# Prefiks nazwy z ``parse_product_info`` -> kategoria produktu w magazynie.
+_NAME_CATEGORIES = (
+    "amortyzator",
+    "kamizelka",
+    "kapok",
+    "linka",
+    "obroza",
+    "pas samochodowy",
+    "pas trekkingowy",
+    "saszetki",
+    "smycz",
+    "szelki",
+)
+
+
+def _category_conflict(name: str, product: Product) -> bool:
+    """True, gdy nazwa i produkt maja rozne, znane kategorie.
+
+    Bez tego sama seria ("Premium", "Active") laczyla pas samochodowy z
+    amortyzatorem, a obroze z szelkami.
+    """
+    wanted = _strip_diacritics_ord(name).lower()
+    wanted_category = next((c for c in _NAME_CATEGORIES if wanted.startswith(c)), "")
+    category = _strip_diacritics_ord(product.category or "").lower()
+    if not wanted_category or category not in _NAME_CATEGORIES:
+        return False
+    # Linki treningowe sa w ofertach nazywane smyczami.
+    if wanted_category == "smycz" and category == "linka":
+        return False
+    return wanted_category != category
+
+
+def match_offer_link(db, auction_id, title: str) -> Optional[ProductSize]:
+    """Rozmiar przypisany do oferty Allegro - gdy tytul nie wystarcza."""
+    from ..models.allegro import AllegroOffer
+    from ..parsing import parse_product_info
+
+    offer_id = str(auction_id or "").strip()
+    if not offer_id:
+        return None
+    offer = db.query(AllegroOffer).filter(AllegroOffer.offer_id == offer_id).first()
+    if offer is None or not offer.product_size_id:
+        return None
+    product_size = (
+        db.query(ProductSize).filter(ProductSize.id == offer.product_size_id).first()
+    )
+    if product_size is None:
+        return None
+    name, _size, _color = parse_product_info({"name": title})
+    if _category_conflict(name, product_size.product):
+        logger.warning(
+            "Oferta %s (%s) wskazuje produkt innej kategorii (product_size=%s) - pomijam",
+            offer_id,
+            title,
+            product_size.id,
+        )
+        return None
+    return product_size
+
+
 def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional[ProductSize]:
     """Dopasuj produkt z zamówienia do rozmiaru produktu w magazynie."""
     color_norm = _normalize_color_key(color)
@@ -137,10 +207,18 @@ def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional
     def valid_mode(product_size: ProductSize) -> bool:
         # A legacy phantom "Uniwersalny" row must never capture an item of a
         # product that is explicitly configured as sized.
+        if _category_conflict(name, product_size.product):
+            return False
         return not (
             size_upper == "UNIWERSALNY"
             and getattr(product_size.product, "sizing_mode", None) == "sized"
         )
+
+    def pick(matches: list[ProductSize]) -> Optional[ProductSize]:
+        # Bez koloru pierwszy z brzegu to zgadywanie: bierz tylko jednoznaczny.
+        if matches and (color_norm or len(matches) == 1):
+            return matches[0]
+        return None
 
     if name and size:
         exact_candidates = (
@@ -149,15 +227,15 @@ def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional
             .filter(func.upper(ProductSize.size) == size_upper)
             .all()
         )
-        for product_size in exact_candidates:
-            product = product_size.product
-            if not valid_mode(product_size):
-                continue
-            if not parsed_name_keys & _product_name_keys(product):
-                continue
-            if not _color_matches(product.color or "", color_norm):
-                continue
-            return product_size
+        exact = pick([
+            ps
+            for ps in exact_candidates
+            if valid_mode(ps)
+            and parsed_name_keys & _product_name_keys(ps.product)
+            and _color_matches(ps.product.color or "", color_norm)
+        ])
+        if exact:
+            return exact
 
     series = _extract_series_from_name(name)
     series_norm = _strip_diacritics_ord(series).lower() if series else ""
@@ -169,27 +247,21 @@ def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional
     )
 
     if series_norm:
-        for product_size in candidates:
-            product = product_size.product
-            if not valid_mode(product_size):
-                continue
-            db_series = _strip_diacritics_ord(product.series or "").lower()
+        def by_series(accept: Callable[[str], bool]) -> Optional[ProductSize]:
+            return pick([
+                ps
+                for ps in candidates
+                if valid_mode(ps)
+                and accept(_strip_diacritics_ord(ps.product.series or "").lower())
+                and _color_matches(ps.product.color or "", color_norm)
+            ])
 
-            if series_norm == db_series and _color_matches(product.color or "", color_norm):
-                return product_size
-
-        for product_size in candidates:
-            product = product_size.product
-            if not valid_mode(product_size):
-                continue
-            db_series = _strip_diacritics_ord(product.series or "").lower()
-
-            if (
-                db_series
-                and (db_series in series_norm or series_norm in db_series)
-                and _color_matches(product.color or "", color_norm)
-            ):
-                return product_size
+        found = by_series(lambda db_series: series_norm == db_series) or by_series(
+            lambda db_series: bool(db_series)
+            and (db_series in series_norm or series_norm in db_series)
+        )
+        if found:
+            return found
 
         if not color_norm:
             series_matches = []
@@ -451,6 +523,13 @@ def sync_order_from_data(
                         size,
                         color,
                     )
+
+            if not product_size_id:
+                linked = match_offer_link(
+                    db, product.get("auction_id"), product.get("name") or ""
+                )
+                if linked:
+                    product_size_id = linked.id
 
             db.add(
                 OrderProduct(
