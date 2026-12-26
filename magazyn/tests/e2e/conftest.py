@@ -149,7 +149,15 @@ def browser_context_args():
 def logged_in_page(page, live_url, _e2e_app):
     """Strona z zalogowanym uzytkownikiem."""
     serializer = SecureCookieSessionInterface().get_signing_serializer(_e2e_app)
-    session_cookie = serializer.dumps({"username": "testuser"})
+    from magazyn.auth import password_stamp
+    from magazyn.db import get_session
+    from magazyn.models.users import User
+
+    with _e2e_app.app_context():
+        with get_session() as db:
+            user = db.query(User).filter_by(username="testuser").one()
+            stamp = password_stamp(user.password)
+    session_cookie = serializer.dumps({"username": "testuser", "auth": stamp})
     page.context.add_cookies([
         {
             "name": _e2e_app.config.get("SESSION_COOKIE_NAME", "session"),
