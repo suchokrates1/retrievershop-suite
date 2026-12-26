@@ -328,6 +328,23 @@ def test_synchronizacja_potwierdza_tylko_zgodny_kod(sizes, monkeypatch):
     assert _get_offer("3").ean == FOREIGN
 
 
+def test_synchronizacja_zamyka_usuniete_oferty_wstrzymane(sizes, monkeypatch):
+    from magazyn import allegro_sync
+    from magazyn.env_tokens import update_allegro_tokens
+
+    _offer("1", product_size_id=sizes["L"])
+    _offer("2", product_size_id=sizes["L"])
+    with get_session() as db:
+        db.query(AllegroOffer).update({"publication_status": "INACTIVE"})
+    update_allegro_tokens("token", "refresh", 3600, None)
+    listed = {"id": "1", "name": TITLE_L, "publication": {"status": "INACTIVE"}}
+    monkeypatch.setattr(allegro_sync.allegro_api, "fetch_offers", lambda *a, **k: {"offers": [listed], "totalCount": 1})
+    allegro_sync.sync_offers()
+    assert _get_offer("1").publication_status == "INACTIVE"
+    assert _get_offer("2").publication_status == "ENDED"
+    assert _get_offer("2").product_size_id == sizes["L"]
+
+
 def test_zmiana_kodu_cofa_potwierdzenie_z_kodu(sizes, monkeypatch):
     _offer(ean=CODE_L, product_size_id=sizes["L"], mapping_source="ean", mapping_confirmed_at="x")
     _serve_catalog(monkeypatch, {"100": CODE_M})
