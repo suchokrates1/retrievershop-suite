@@ -292,6 +292,17 @@ def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional
         if len(smycz_matches) == 1:
             return smycz_matches[0]
 
+    # Linka treningowa nie ma serii, a marka w magazynie bywa inna niz w ofercie.
+    if name.startswith("Linka dla psa") and color_norm:
+        lines = [
+            ps
+            for ps in candidates
+            if (ps.product.category or "").lower() == "linka"
+            and _color_matches(ps.product.color or "", color_norm)
+        ]
+        if len(lines) == 1:
+            return lines[0]
+
     # Saszetki Standard w magazynie tylko w rozmiarze M.
     if (
         size_upper == "UNIWERSALNY"
