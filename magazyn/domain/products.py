@@ -341,6 +341,7 @@ def get_product_details(
 def find_by_barcode(barcode: str) -> Optional[dict]:
     """Return product information for the given barcode."""
     from .product_codes import find_size_by_code
+    from .product_short_names import short_product_name
 
     with get_session() as db:
         found = find_size_by_code(db, barcode)
@@ -369,27 +370,11 @@ def find_by_barcode(barcode: str) -> Optional[dict]:
                 parts.append(series)
             name = " ".join(parts)
             
-            # TTS - krotki format do odczytu glosowego
-            # Produkty Uniwersalne (poza szelkami): "Kategoria kolor" 
-            #   np. "Pas samochodowy rozowy", "Amortyzator czarny"
-            # Produkty z rozmiarem: "Seria rozmiar kolor"
-            #   np. "Front Line Premium M brazowy"
-            if size == "Uniwersalny" and category and category.lower() != "szelki":
-                tts_name = f"{category} {color}".strip() if color else category
-            else:
-                # Seria + rozmiar + kolor
-                tts_parts = []
-                if series:
-                    tts_parts.append(series)
-                if size and size != "Uniwersalny":
-                    tts_parts.append(size)
-                if color:
-                    tts_parts.append(color)
-                tts_name = " ".join(tts_parts) if tts_parts else name
-            
+            short_name = short_product_name(category, series, color, size, fallback=name)
+
             return {
                 "name": name,
-                "tts_name": tts_name,
+                "short_name": short_name,
                 "category": category,
                 "brand": brand,
                 "series": series,

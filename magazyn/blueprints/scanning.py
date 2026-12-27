@@ -24,9 +24,9 @@ from ..db import get_session
 from ..auth import login_required
 from ..models.printing import ScanLog
 from ..domain.products import find_by_barcode
-from ..parsing import parse_product_info
 from ..services.scanning import (
     check_and_auto_pack,
+    label_products,
     load_order_for_barcode,
     record_scan_event,
 )
@@ -94,7 +94,7 @@ def barcode_scan():
         
         _check_and_auto_pack()
         
-        flash(f'Znaleziono produkt: {result["name"]}')
+        flash(f'Znaleziono produkt: {result["short_name"]}')
         return jsonify(result)
     
     _log_scan('product', barcode, False, error_message="Nie znaleziono produktu")
@@ -124,17 +124,7 @@ def label_barcode_scan():
         _log_scan('label', barcode, False, error_message="Nie znaleziono paczki")
         return jsonify({"error": "Nie znaleziono paczki dla zeskanowanej etykiety."}), 404
 
-    products = []
-    for item in order_data.get("products", []) or []:
-        name, size, color = parse_product_info(item)
-        products.append(
-            {
-                "name": name or item.get("name", ""),
-                "size": size,
-                "color": color,
-                "quantity": item.get("quantity", 0),
-            }
-        )
+    products = label_products(order_id, order_data)
 
     # Zapamiętaj ostatni skan etykiety do automatycznego pakowania.
     session['last_label_scan'] = {

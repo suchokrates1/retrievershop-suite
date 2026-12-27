@@ -1,6 +1,6 @@
 """Modele zamowien i statusow."""
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import relationship
 
 from .base import Base
@@ -122,6 +122,21 @@ class OrderProduct(Base):
     product_size = relationship("ProductSize")
 
 
+class OrderPick(Base):
+    """Sztuki zebrane z polek do zamowienia (patrz services/picking.py)."""
+
+    __tablename__ = "order_picks"
+    __table_args__ = (
+        UniqueConstraint("order_id", "item_key", name="uq_order_picks_order_item"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    order_id = Column(String, ForeignKey("orders.order_id", ondelete="CASCADE"), nullable=False)
+    item_key = Column(String(64), nullable=False)
+    quantity = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
+
+
 class OrderStatusLog(Base):
     """Historia statusow zamowienia."""
 
@@ -164,4 +179,4 @@ class OrderEvent(Base):
     order = relationship("Order", back_populates="events")
 
 
-__all__ = ["Order", "OrderEvent", "OrderProduct", "OrderStatusLog"]
+__all__ = ["Order", "OrderEvent", "OrderPick", "OrderProduct", "OrderStatusLog"]

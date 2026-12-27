@@ -338,9 +338,7 @@ document.addEventListener('alpine:init', () => {
         _showScanResult(data) {
             this.error = '';
 
-            let name = data.series || data.product_name || 'Produkt';
-            if (data.size) name += ' ' + data.size;
-            if (data.color) name += ' ' + data.color;
+            const name = data.tts_name || data.product_name || 'Produkt';
 
             this.lastScan = {
                 name: name,
