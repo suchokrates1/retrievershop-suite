@@ -191,3 +191,67 @@ def test_pakowanie_glosem_i_skaner_z_przerwami(page, live_server):  # noqa: F811
     page.wait_for_timeout(300)
     assert page.input_value("#zwykle") == "smycz"
     assert len(page.evaluate("window.__said")) == 10
+
+
+# Jak telefon przed pierwszym dotknieciem: przegladarka odmawia mowienia
+SPEECH_BLOCKED = """
+window.__said = [];
+window.__allowed = false;
+Object.defineProperty(window, 'speechSynthesis', { value: {
+    cancel() {},
+    speak(u) {
+        if (!window.__allowed) { u.onerror({ error: 'not-allowed' }); return; }
+        window.__said.push(u.text);
+        if (u.onstart) u.onstart();
+    },
+} });
+"""
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_zbieranie_na_telefonie(page, live_server, width):  # noqa: F811
+    from magazyn.db import get_session
+    from magazyn.models.products import Product, ProductSize
+
+    app, port = live_server["app"], live_server["port"]
+    with app.app_context():
+        with get_session() as db:
+            ids = []
+            for category, series, color in (
+                ("Szelki", "Front Line Premium", "Pomarańczowe"),
+                ("Smycz", "Active", "Granatowa"),
+            ):
+                product = Product(category=category, series=series, color=color)
+                product.sizes = [ProductSize(size="XL", quantity=9, barcode=f"69{width}{len(ids)}0000")]
+                db.add(product)
+                db.flush()
+                ids.append(product.sizes[0].id)
+        _add_order(f"ui-tel-{width}", [(ids[0], 2), (ids[1], 1)])
+
+    page.set_viewport_size({"width": width, "height": 560})
+    page.add_init_script(SPEECH_BLOCKED)
+    _login(page, port, app)
+    page.goto(f"http://127.0.0.1:{port}/zbieranie/")
+
+    label = page.locator("#picking-label")
+    page.get_by_text("Dotknij, żeby włączyć głos").wait_for(timeout=5000)
+    page.evaluate("window.__allowed = true")
+    label.click()
+    page.get_by_text("Dotknij, żeby powtórzyć").wait_for(timeout=5000)
+    assert len(page.evaluate("window.__said")) == 1
+
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    name = page.locator("#picking-current")
+    assert name.evaluate("(e) => e.scrollWidth <= e.clientWidth && parseFloat(getComputedStyle(e).fontSize) >= 32")
+    # Przyciski zostaja na dole ekranu, takze po przewinieciu
+    for scroll in (0, 5000):
+        # W tej aplikacji przewija sie body, nie okno
+        moved = page.evaluate("(y) => { document.body.scrollTop = y; return document.body.scrollTop; }", scroll)
+        assert (moved > 0) == (scroll > 0)
+        for text in ("Pomiń na razie", "Zebrane bez skanu"):
+            box = page.get_by_role("button", name=text, exact=True).bounding_box()
+            assert box["height"] >= 60 and box["y"] > 400 and box["y"] + box["height"] <= 560
+    # Przewiniete do konca pole kodu nie chowa sie pod przyciskami
+    field = page.locator("#picking-barcode").bounding_box()
+    actions = page.locator(".pick-actions").bounding_box()
+    assert field["y"] + field["height"] <= actions["y"]
