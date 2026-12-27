@@ -41,18 +41,38 @@
         }
     };
 
-    const speak = (message) => {
+    const speak = (message, { onStart, onBlocked } = {}) => {
         if (!speechSupport() || !message) {
             return;
         }
         try {
             window.speechSynthesis.cancel();
             const utterance = new SpeechSynthesisUtterance(message);
+            utterance.lang = 'pl-PL';
+            if (onStart) {
+                utterance.onstart = onStart;
+            }
+            utterance.onerror = (event) => {
+                // Przegladarka nie mowi, dopoki strona nie dostanie klikniecia lub klawisza
+                if (event.error === 'not-allowed' && onBlocked) {
+                    onBlocked();
+                }
+            };
             window.speechSynthesis.speak(utterance);
         } catch (error) {
             console.warn('Nie udało się odtworzyć komunikatu głosowego', error);
         }
     };
+
+    const pieces = (count) => {
+        if (count === 1) {
+            return '1 sztuka';
+        }
+        const few = count % 10 >= 2 && count % 10 <= 4 && !(count % 100 >= 12 && count % 100 <= 14);
+        return `${count} ${few ? 'sztuki' : 'sztuk'}`;
+    };
+
+    window.magazynVoice = { speak, pieces };
 
     const focusScannerInput = (input) => {
         if (!input) {
@@ -70,61 +90,18 @@
         input.select();
     };
 
-    const buildProductInfoText = (data) => {
-        const infoParts = [];
-        if (data.name) {
-            infoParts.push(data.name);
-        }
-        if (data.color) {
-            infoParts.push(`kolor ${data.color}`);
-        }
-        if (data.size) {
-            infoParts.push(`rozmiar ${data.size}`);
-        }
-        return infoParts.join(', ');
-    };
+    // Skrocona nazwa z serwera (domain/product_short_names.py), ta sama na ekranie i w odczycie
+    const shortName = (item) => item.short_name || item.name || 'Produkt';
 
-    const buildProductSpeechText = (data) => {
-        // tts_message zawiera pelny komunikat z kontekstem (np. remanent: "Produkt. 3 z 5")
-        if (data.tts_message) {
-            return data.tts_message;
-        }
-        // Uzyj tts_name jesli dostepne (krotszy format dla produktow Uniwersalnych)
-        // np. "Pas samochodowy rozowy", "Amortyzator czarny"
-        if (data.tts_name) {
-            return data.tts_name;
-        }
-        
-        const speechParts = [];
-        // Series or name
-        if (data.series) {
-            speechParts.push(data.series);
-        } else if (data.name) {
-            speechParts.push(data.name);
-        }
-        // Size
-        if (data.size) {
-            speechParts.push(data.size);
-        }
-        // Color
-        if (data.color) {
-            speechParts.push(data.color);
-        }
-        return speechParts.join(' ');
-    };
+    // tts_message zawiera pelny komunikat z kontekstem (np. remanent: "Produkt. 3 z 5")
+    const buildProductSpeechText = (data) => data.tts_message || data.tts_name || shortName(data);
 
     const buildLabelInfoText = (data) => {
-        const parts = [];
         const products = Array.isArray(data.products) ? data.products : [];
-        products.forEach((item) => {
-            const name = item.name || 'Produkt';
-            const qty = item.quantity ? ` x${item.quantity}` : '';
-            const size = item.size ? `, rozmiar ${item.size}` : '';
-            const color = item.color ? `, kolor ${item.color}` : '';
-            parts.push(`${name}${size}${color}${qty}`);
-        });
         const headline = data.order_id ? `Paczka ${data.order_id}` : '';
-        const summary = parts.join(' | ');
+        const summary = products
+            .map((item) => shortName(item) + (item.quantity ? ` x${item.quantity}` : ''))
+            .join(' | ');
         return [headline, summary].filter(Boolean).join(' — ');
     };
 
@@ -135,37 +112,19 @@
         if (!products.length) {
             return deliveryMethod;
         }
-
-        const productTexts = products.map((item) => {
-            const parts = [];
-            // Series or name
-            if (item.series) {
-                parts.push(item.series);
-            } else if (item.name) {
-                parts.push(item.name);
-            }
-            // Size
-            if (item.size) {
-                parts.push(item.size);
-            }
-            // Color
-            if (item.color) {
-                parts.push(item.color);
-            }
-            return parts.join(' ');
-        });
-
-        return `${deliveryMethod} zawiera: ${productTexts.join(', ')}`;
+        const names = products.map((item) => (
+            item.quantity > 1 ? `${shortName(item)}, ${pieces(item.quantity)}` : shortName(item)
+        ));
+        return `${deliveryMethod} zawiera: ${names.join(', ')}`;
     };
 
     const showSuccess = (data, asLabel) => {
-        const info = asLabel ? buildLabelInfoText(data) : buildProductInfoText(data);
+        const info = asLabel ? buildLabelInfoText(data) : (data.tts_name || shortName(data));
         const message = asLabel
             ? (info || 'Znaleziono paczkę.')
             : (info ? `Znaleziono produkt: ${info}` : 'Znaleziono produkt.');
         getResultElements().forEach((element) => showElement(element, message, SUCCESS_CLASS));
         getErrorElements().forEach((element) => hideElement(element));
-        // TTS - tylko krotki format (tts_name lub series+size+color)
         const speechMessage = asLabel ? buildLabelSpeechText(data) : buildProductSpeechText(data);
         speak(speechMessage);
         // Powiadom strony ktore chca reagowac na wynik skanu (np. remanent)
@@ -218,7 +177,17 @@
             }
             return;
         }
-        
+
+        if (BARCODE_MODE === 'custom') {
+            // Strona sama obsluguje kod (np. zbieranie zamowien)
+            document.dispatchEvent(new CustomEvent('barcode:custom', { detail: { barcode } }));
+            if (input) {
+                input.value = '';
+                focusScannerInput(input);
+            }
+            return;
+        }
+
         let endpoints;
         if (isLabelMode) {
             endpoints = [{ url: LABEL_ENDPOINT, asLabel: true }];

@@ -21,6 +21,7 @@ from ..models.products import Product, ProductSize, PurchaseBatch
 from ..models.returns import Return
 from .financial import FinancialCalculator
 from .product_codes import find_size_by_code
+from .product_short_names import short_product_name, size_short_name
 
 
 MONTH_NAMES = [
@@ -343,12 +344,42 @@ class DashboardService:
             'returned_orders': total_returned_orders,
             'returns_count': summary.returns_count,
             'returned_qty': summary.returned_qty,
-            'returns_list': summary.returns_list,
+            'returns_list': self._with_short_names(summary.returns_list),
             'ads_cost': float(ads_cost),
             'ads_days': len(ads_daily),
             'ads_daily': ads_daily,
         }
     
+    def _with_short_names(self, returns: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Podmien tytuly ofert w zwrotach na skrocone nazwy produktow."""
+        order_ids = [ret['order_id'] for ret in returns]
+        if not order_ids:
+            return returns
+        names: Dict[tuple, set] = {}
+        for item in self.db.query(OrderProduct).filter(
+            OrderProduct.order_id.in_(order_ids),
+            OrderProduct.product_size_id.isnot(None),
+        ):
+            names.setdefault((item.order_id, item.name), set()).add(
+                size_short_name(item.product_size)
+            )
+
+        def short(order_id, title):
+            # Jeden tytul moze oznaczac kilka wariantow - wtedy zostaje tytul
+            found = names.get((order_id, title), set())
+            return next(iter(found)) if len(found) == 1 else title
+
+        return [
+            {
+                **ret,
+                'items': [
+                    {**item, 'name': short(ret['order_id'], item['name'])}
+                    for item in ret['items']
+                ],
+            }
+            for ret in returns
+        ]
+
     def get_inventory_stats(self) -> InventoryStats:
         """Pobiera statystyki magazynowe."""
         total_products = self.db.query(Product).count()
@@ -365,11 +396,9 @@ class DashboardService:
         
         low_stock_items = [
             {
-                'size': size.size,
                 'quantity': size.quantity,
                 'product_id': product.id,
-                'product_name': product.name,
-                'product_color': product.color,
+                'short_name': size_short_name(size),
             }
             for size, product in low_stock_query
         ]
@@ -463,7 +492,10 @@ class DashboardService:
                 'date_add': order.date_add,
                 'delivery_package_nr': order.delivery_package_nr,
                 'products_count': len(order.products) if order.products else 0,
-                'product_names': [p.name for p in order.products[:2]] if order.products else [],
+                'product_names': [
+                    size_short_name(p.product_size) if p.product_size else (p.name or 'Produkt')
+                    for p in order.products[:2]
+                ],
             }
             for order in latest_orders_query
         ]
@@ -503,9 +535,10 @@ class DashboardService:
             product_details = [
                 {
                     'product_id': product.id,
-                    'name': product.name,
-                    'color': product.color,
-                    'size': batch.size,
+                    'name': short_product_name(
+                        product.category, product.series, product.color, batch.size,
+                        fallback=product.name,
+                    ),
                     'quantity': batch.quantity,
                     'price': batch.price,
                     'value': batch.quantity * batch.price
@@ -559,22 +592,11 @@ class DashboardService:
             if not ps:
                 continue
             prod = self.db.query(Product).filter(Product.id == ps.product_id).first()
-            series = prod.series if prod else None
-            color = prod.color if prod else None
-            size = ps.size
             product_id = ps.product_id
-
-            short_parts = []
-            if series:
-                short_parts.append(series)
-            if color:
-                short_parts.append(color)
-            if size:
-                short_parts.append(size)
-            short_name = '/'.join(short_parts) if short_parts else 'Brak nazwy'
+            short_name = size_short_name(ps)
 
             items.append({
-                'name': short_name,
+                'name': f"{prod.name} {ps.size}" if prod else short_name,
                 'short_name': short_name,
                 'ean': ps.barcode,
                 'quantity': int(qty or 0),
@@ -679,12 +701,10 @@ class DashboardService:
         .subquery()
         
         slow_movers = self.db.query(
-            Product.name,
-            Product.color,
-            ProductSize.size,
-            ProductSize.quantity,
+            ProductSize,
+            Product,
             func.coalesce(recent_sales_subq.c.sold_qty, 0).label('sold_30d')
-        ).join(Product)\
+        ).join(Product, Product.id == ProductSize.product_id)\
         .outerjoin(recent_sales_subq, ProductSize.barcode == recent_sales_subq.c.ean)\
         .filter(
             ProductSize.quantity >= 5,
@@ -696,13 +716,12 @@ class DashboardService:
         
         return [
             {
-                'name': name,
-                'color': color,
-                'size': size,
-                'stock': qty,
+                'product_id': product.id,
+                'name': size_short_name(size),
+                'stock': size.quantity,
                 'sold_30d': int(sold)
             }
-            for name, color, size, qty, sold in slow_movers
+            for size, product, sold in slow_movers
         ]
     
     def _paid_order_filter(self):

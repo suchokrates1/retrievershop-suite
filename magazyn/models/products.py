@@ -101,11 +101,6 @@ class Product(Base):
             return self.category
         return self._name or ""
 
-    @property
-    def short_name(self) -> str:
-        """Return very short name."""
-        return self.series or self.category or self._name or ""
-
 
 class ProductOffer(Base):
     """Tresc oferty produktu, niezalezna od kanalu sprzedazy.

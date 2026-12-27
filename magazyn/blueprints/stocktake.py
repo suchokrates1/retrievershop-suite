@@ -27,6 +27,7 @@ from sqlalchemy import func, or_
 from ..db import get_session
 from ..auth import login_required
 from ..domain.product_codes import find_size_by_code
+from ..domain.product_short_names import size_short_name
 from ..models.products import ProductSize
 from ..models.stocktakes import Stocktake, StocktakeItem
 from ..services import stocktake as stocktake_service
@@ -220,16 +221,7 @@ def _count_product(db, stocktake_id, ps, barcode):
     expected = item.expected_qty
 
     # Buduj dane TTS
-    tts_parts = []
-    if product.series:
-        tts_parts.append(product.series)
-    elif product.category:
-        tts_parts.append(product.category)
-    if ps.size and ps.size != "Uniwersalny":
-        tts_parts.append(ps.size)
-    if product.color:
-        tts_parts.append(product.color)
-    tts_name = " ".join(tts_parts) if tts_parts else "Produkt"
+    tts_name = size_short_name(ps)
 
     # Komunikat TTS
     if scanned > expected:
@@ -294,16 +286,7 @@ def stocktake_undo(stocktake_id):
         size = ps.size if ps else ""
         color = product.color if product else ""
 
-        tts_parts = []
-        if product and product.series:
-            tts_parts.append(product.series)
-        elif product and product.category:
-            tts_parts.append(product.category)
-        if size and size != "Uniwersalny":
-            tts_parts.append(size)
-        if color:
-            tts_parts.append(color)
-        tts_name = " ".join(tts_parts) if tts_parts else product_name
+        tts_name = size_short_name(ps) if ps else product_name
 
         scanned = last_item.scanned_qty
         expected = last_item.expected_qty

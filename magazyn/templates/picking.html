@@ -1,0 +1,251 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-[700px] mx-auto" x-data="picking()" x-cloak>
+    <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="mb-0"><i class="bi bi-basket mr-2"></i>Zbieranie zamówień</h2>
+        <span class="badge badge-lg whitespace-nowrap" id="picking-total" x-text="'Zostało: ' + total + ' szt.'"></span>
+    </div>
+
+    <button type="button" class="btn btn-warning w-full mb-3" x-show="voiceBlocked" @click="repeat()">
+        <i class="bi bi-volume-up mr-1"></i>Włącz odczyt głosowy
+    </button>
+    <div class="alert alert-error mb-3" role="alert" x-show="offline">
+        Brak połączenia z magazynem. Lista może być nieaktualna.
+    </div>
+
+    <!-- Szukany przedmiot -->
+    <div class="card bg-base-200 border-2 border-success p-5 text-center" x-show="current">
+        <div class="text-base-content/80">Szukamy</div>
+        <div id="picking-current" class="text-3xl font-bold my-2" x-text="current?.name"></div>
+        <div class="text-xl" x-show="current?.quantity > 1" x-text="pieces(current?.quantity)"></div>
+        <div class="text-sm text-warning mt-1" x-show="current && !current.scannable">
+            Pozycja bez powiązania z magazynem. Potwierdź ją przyciskiem „Zebrane bez skanu”.
+        </div>
+        <div class="flex flex-wrap justify-center gap-2 mt-4">
+            <button type="button" class="btn btn-primary" @click="repeat()">
+                <i class="bi bi-volume-up mr-1"></i>Powtórz
+            </button>
+            <button type="button" class="btn btn-neutral" @click="skip()" :disabled="items.length < 2">
+                <i class="bi bi-skip-forward mr-1"></i>Pomiń na razie
+            </button>
+            <button type="button" class="btn btn-outline" @click="manual(current)">
+                <i class="bi bi-check-lg mr-1"></i>Zebrane bez skanu
+            </button>
+        </div>
+    </div>
+    <div class="card bg-base-200 p-6 text-center" x-show="!current">
+        <i class="bi bi-check-circle text-success text-5xl"></i>
+        <div class="text-xl font-semibold mt-2">Wszystko zebrane</div>
+        <div class="text-base-content/80">Nowe zamówienia pojawią się tu same.</div>
+    </div>
+
+    <!-- Ostatni skan -->
+    <div class="alert mt-3" role="status" x-show="message" :class="'alert-' + messageType">
+        <span id="picking-message" x-text="message"></span>
+        <button type="button" class="btn btn-sm" x-show="lastPick" @click="undo()">
+            <i class="bi bi-arrow-counterclockwise mr-1"></i>Cofnij
+        </button>
+    </div>
+
+    <form class="mt-3" data-no-loader="1" @submit.prevent>
+        <label for="picking-barcode" class="sr-only">Kod kreskowy</label>
+        <input type="text" id="picking-barcode" class="input input-bordered w-full text-center"
+               placeholder="Zeskanuj lub wpisz kod" autocomplete="off" data-barcode-source="manual">
+    </form>
+
+    <!-- Reszta listy -->
+    <div class="mt-4" x-show="items.length > 1">
+        <h3 class="text-lg font-semibold mb-1">Następne</h3>
+        <ul class="divide-y divide-base-300" id="picking-next">
+            <template x-for="item in items.slice(1)" :key="item.key">
+                <li class="flex justify-between items-center py-2">
+                    <span x-text="item.name"></span>
+                    <span class="badge badge-info whitespace-nowrap" x-text="item.quantity + ' szt.'"></span>
+                </li>
+            </template>
+        </ul>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('alpine:init', () => {
+    const CSRF_TOKEN = "{{ csrf_token() }}";
+    const URLS = {
+        list: "{{ url_for('picking.picking_items') }}",
+        scan: "{{ url_for('picking.picking_scan') }}",
+        manual: "{{ url_for('picking.picking_manual') }}",
+        undo: "{{ url_for('picking.picking_undo') }}",
+    };
+    const REFRESH_MS = 10000;
+
+    Alpine.data('picking', () => ({
+        items: {{ items|tojson }},
+        skipped: [],
+        lastPick: null,
+        message: '',
+        messageType: 'info',
+        voiceBlocked: false,
+        offline: false,
+        // Skany ida po kolei; odswiezenie sprzed skanu nie moze nadpisac jego wyniku.
+        _queue: Promise.resolve(),
+        _pending: 0,
+        _version: 0,
+
+        get current() { return this.items[0] || null; },
+        get total() { return this.items.reduce((sum, item) => sum + item.quantity, 0); },
+
+        init() {
+            document.addEventListener('barcode:custom', (e) => this.scan(e.detail.barcode));
+            setInterval(() => this.refresh(), REFRESH_MS);
+            this.repeat();
+        },
+
+        pieces(count) { return window.magazynVoice.pieces(count); },
+
+        describe(item) {
+            return item.quantity > 1 ? item.name + ', ' + this.pieces(item.quantity) : item.name;
+        },
+
+        say(text) {
+            window.magazynVoice.speak(text, {
+                onStart: () => { this.voiceBlocked = false; },
+                onBlocked: () => { this.voiceBlocked = true; },
+            });
+        },
+
+        repeat() {
+            this.say(this.current ? 'Szukamy: ' + this.describe(this.current) : 'Wszystko zebrane');
+        },
+
+        // Pominiete na koniec, reszta w kolejnosci z serwera
+        setItems(items) {
+            this.skipped = this.skipped.filter((key) => items.some((item) => item.key === key));
+            const rank = (item) => this.skipped.indexOf(item.key);
+            this.items = [...items].sort((a, b) => rank(a) - rank(b));
+        },
+
+        skip() {
+            const key = this.current?.key;
+            if (!key) return;
+            this.skipped = [...this.skipped.filter((k) => k !== key), key];
+            this.setItems(this.items);
+            this.repeat();
+        },
+
+        async request(url, body) {
+            const response = await fetch(url, body === undefined ? {} : {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+        },
+
+        // Zmiana listy na serwerze, a potem komunikat ekranowy i glosowy
+        change(url, body, handle) {
+            this._pending += 1;
+            this._queue = this._queue.then(async () => {
+                try {
+                    const data = await this.request(url, body);
+                    this.offline = false;
+                    handle(data);
+                } catch (err) {
+                    this.offline = true;
+                    this.show('Nie zapisano. Spróbuj ponownie.', 'error');
+                    this.say('Błąd połączenia. Spróbuj ponownie.');
+                } finally {
+                    this._pending -= 1;
+                    this._version += 1;
+                }
+            });
+            return this._queue;
+        },
+
+        show(text, type) {
+            this.message = text;
+            this.messageType = type;
+        },
+
+        scan(barcode) {
+            return this.change(URLS.scan, { barcode }, (data) => {
+                if (data.status === 'picked') {
+                    this.picked(data, data.name);
+                    return;
+                }
+                this.lastPick = null;
+                this.setItems(data.items);
+                if (data.status === 'unknown') {
+                    this.show('Nieznany kod: ' + barcode, 'error');
+                    this.say('Nieznany kod');
+                } else {
+                    // Rzecz spoza listy: sama nazwa, bez komentarza
+                    this.show(data.name, 'info');
+                    this.say(data.name);
+                }
+            });
+        },
+
+        manual(item) {
+            if (!item) return;
+            return this.change(URLS.manual, { key: item.key }, (data) => {
+                if (data.status === 'picked') {
+                    this.picked(data, item.name);
+                } else {
+                    this.setItems(data.items);
+                    this.repeat();
+                }
+            });
+        },
+
+        picked(data, name) {
+            const wanted = this.current?.key;
+            this.lastPick = { order_id: data.order_id, key: data.key };
+            this.setItems(data.items);
+            this.show(name + ': zebrano', 'success');
+            let next = 'Wszystko zebrane';
+            if (this.current) {
+                const same = this.current.key === wanted;
+                next = (same ? 'Nadal szukamy: ' : 'Kolejny: ') + this.describe(this.current);
+            }
+            this.say(name + '. Zebrano. ' + next);
+        },
+
+        undo() {
+            if (!this.lastPick) return;
+            const pick = this.lastPick;
+            this.lastPick = null;
+            return this.change(URLS.undo, pick, (data) => {
+                this.setItems(data.items);
+                this.show(data.undone ? 'Cofnięto ostatnią sztukę' : 'Nie ma czego cofnąć', 'info');
+                this.say((data.undone ? 'Cofnięto. ' : '')
+                    + (this.current ? 'Szukamy: ' + this.describe(this.current) : 'Wszystko zebrane'));
+            });
+        },
+
+        async refresh() {
+            if (this._pending) return;
+            const version = this._version;
+            try {
+                const data = await this.request(URLS.list);
+                if (this._pending || version !== this._version) return;
+                this.offline = false;
+                const before = this.current?.key;
+                this.setItems(data.items);
+                if (this.current?.key === before) return;
+                if (!before) {
+                    this.say('Nowe zamówienie. Szukamy: ' + this.describe(this.current));
+                } else {
+                    this.say('Lista się zmieniła. '
+                        + (this.current ? 'Szukamy: ' + this.describe(this.current) : 'Wszystko zebrane'));
+                }
+            } catch (err) {
+                this.offline = true;
+            }
+        },
+    }));
+});
+</script>
+{% endblock %}

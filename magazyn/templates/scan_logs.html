@@ -40,6 +40,8 @@
                     <td>
                         {% if log.scan_type == 'product' %}
                             <span class="badge badge-success">Produkt</span>
+                        {% elif log.scan_type == 'picking' %}
+                            <span class="badge badge-success">Zbieranie</span>
                         {% elif log.scan_type.startswith('stocktake_undone:') %}
                             <span class="badge badge-warning">Remanent (cofnięty)</span>
                         {% elif log.scan_type.startswith('stocktake:') %}
@@ -60,7 +62,7 @@
                     </td>
                     <td>
                         {% if log.success and log.result_data %}
-                            {% if log.scan_type == 'product' or log.scan_type.startswith('stocktake') %}
+                            {% if log.scan_type in ('product', 'picking') or log.scan_type.startswith('stocktake') %}
                                 <small>
                                     {{ log.result_data.name or '' }}
                                     {% if log.result_data.size %}<span class="text-base-content/60">| {{ log.result_data.size }}</span>{% endif %}

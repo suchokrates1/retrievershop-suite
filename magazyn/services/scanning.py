@@ -13,8 +13,10 @@ from typing import Any, MutableMapping, Optional
 from sqlalchemy import desc, text
 
 from ..db import db_connect, get_session
+from ..domain.product_short_names import size_short_name
 from ..models.orders import OrderProduct, OrderStatusLog
 from ..models.printing import PrintedOrder, ScanLog
+from ..parsing import parse_product_info
 from ..services.order_status import add_order_status
 
 
@@ -302,6 +304,53 @@ def load_order_for_barcode(barcode: str) -> tuple[Optional[str], Optional[dict[s
     return None, None
 
 
+def label_products(order_id: str | None, order_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Zawartosc paczki do pokazania i odczytania.
+
+    Produkty powiazane z magazynem maja skrocona nazwe. Dane z etykiety zostaja
+    dla zamowien, ktorych nie ma juz w bazie.
+    """
+    with get_session() as db_session:
+        items = (
+            db_session.query(OrderProduct)
+            .filter(OrderProduct.order_id == order_id)
+            .order_by(OrderProduct.id)
+            .all()
+            if order_id
+            else []
+        )
+        if items:
+            return [_order_item_view(item) for item in items]
+    return [_title_view(item, item.get("quantity", 0)) for item in order_data.get("products") or []]
+
+
+def _order_item_view(item: OrderProduct) -> dict[str, Any]:
+    size = item.product_size
+    if size is None or size.product is None:
+        return _title_view({"name": item.name}, item.quantity)
+    return {
+        "name": size.product.name,
+        "short_name": size_short_name(size),
+        "size": size.size,
+        "color": size.product.color or "",
+        "quantity": item.quantity,
+    }
+
+
+def _title_view(item: dict[str, Any], quantity: Any) -> dict[str, Any]:
+    """Pozycja znana tylko z tytulu oferty."""
+    name, size, color = parse_product_info(item)
+    name = name or item.get("name") or ""
+    shown_size = "" if size == "Uniwersalny" else size
+    return {
+        "name": name,
+        "short_name": " ".join(part for part in (name, shown_size, color.lower()) if part),
+        "size": size,
+        "color": color,
+        "quantity": quantity,
+    }
+
+
 def _scan_age_seconds(scan_data: dict[str, Any], current_timestamp: float) -> float:
     try:
         return current_timestamp - float(scan_data.get("timestamp") or 0)
@@ -401,6 +450,7 @@ __all__ = [
     "barcode_matches_order",
     "barcode_scan_candidates",
     "check_and_auto_pack",
+    "label_products",
     "load_order_for_barcode",
     "parse_last_order_data",
     "record_scan_event",
