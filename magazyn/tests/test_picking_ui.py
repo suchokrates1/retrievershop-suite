@@ -211,8 +211,8 @@ Object.defineProperty(window, 'speechSynthesis', { value: {
 """
 
 
-@pytest.mark.parametrize("width", [320, 390])
-def test_zbieranie_na_telefonie(page, live_server, width):  # noqa: F811
+@pytest.mark.parametrize("width,height", [(320, 568), (390, 760)])
+def test_zbieranie_na_telefonie(page, live_server, width, height):  # noqa: F811
     from magazyn.db import get_session
     from magazyn.models.products import Product, ProductSize
 
@@ -222,16 +222,18 @@ def test_zbieranie_na_telefonie(page, live_server, width):  # noqa: F811
             ids = []
             for category, series, color in (
                 ("Szelki", "Front Line Premium", "Pomarańczowe"),
-                ("Smycz", "Active", "Granatowa"),
+                *(("Smycz", "Active", color) for color in (
+                    "Granatowa", "Czarna", "Czerwona", "Zielona", "Fioletowa", "Szara", "Brązowa", "Biała",
+                )),
             ):
                 product = Product(category=category, series=series, color=color)
                 product.sizes = [ProductSize(size="XL", quantity=9, barcode=f"69{width}{len(ids)}0000")]
                 db.add(product)
                 db.flush()
                 ids.append(product.sizes[0].id)
-        _add_order(f"ui-tel-{width}", [(ids[0], 2), (ids[1], 1)])
+        _add_order(f"ui-tel-{width}", [(ids[0], 2), *((size_id, 1) for size_id in ids[1:])])
 
-    page.set_viewport_size({"width": width, "height": 560})
+    page.set_viewport_size({"width": width, "height": height})
     page.add_init_script(SPEECH_BLOCKED)
     _login(page, port, app)
     page.goto(f"http://127.0.0.1:{port}/zbieranie/")
@@ -246,15 +248,24 @@ def test_zbieranie_na_telefonie(page, live_server, width):  # noqa: F811
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     name = page.locator("#picking-current")
     assert name.evaluate("(e) => e.scrollWidth <= e.clientWidth && parseFloat(getComputedStyle(e).fontSize) >= 32")
-    # Przyciski zostaja na dole ekranu, takze po przewinieciu
-    for scroll in (0, 5000):
-        # W tej aplikacji przewija sie body, nie okno
-        moved = page.evaluate("(y) => { document.body.scrollTop = y; return document.body.scrollTop; }", scroll)
-        assert (moved > 0) == (scroll > 0)
-        for text in ("Pomiń na razie", "Zebrane bez skanu"):
-            box = page.get_by_role("button", name=text, exact=True).bounding_box()
-            assert box["height"] >= 60 and box["y"] > 400 and box["y"] + box["height"] <= 560
-    # Po przewinieciu do konca lista nie chowa sie pod przyciskami
-    last = page.locator("#picking-next li").last.bounding_box()
+    # Ekran stoi w miejscu, przewija sie tylko lista
+    positions = """() => ['#picking-label', '.pick-actions', '#picking-total'].map(
+        (q) => document.querySelector(q).getBoundingClientRect().top)"""
+    before = page.evaluate(positions)
+    items = page.locator("#picking-next")
+    items.hover()
+    page.mouse.wheel(0, 5000)
+    page.wait_for_function("document.querySelector('#picking-next').scrollTop > 0", timeout=5000)
+    label.hover()
+    page.mouse.wheel(0, 5000)
+    page.wait_for_timeout(300)
+    assert page.evaluate(positions) == before
+    assert page.evaluate("[document.body, document.documentElement, document.querySelector('.pick-body')]"
+                         ".every((e) => e.scrollTop === 0)")
+
     actions = page.locator(".pick-actions").bounding_box()
-    assert last["y"] + last["height"] <= actions["y"]
+    assert actions["y"] + actions["height"] <= height
+    for text in ("Pomiń na razie", "Zebrane bez skanu"):
+        assert page.get_by_role("button", name=text, exact=True).bounding_box()["height"] >= 60
+    last = items.locator("li").last.bounding_box()
+    assert last["y"] + last["height"] <= actions["y"] + 1

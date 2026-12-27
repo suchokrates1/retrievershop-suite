@@ -8,3 +8,4 @@ Ekran na telefon, dla osób z dysfunkcją wzroku. Skan i głos prowadzą, ekran 
 - **Tekst** min. 1.25rem, do lewej. Kontrast co najmniej 7:1.
 - **Zły przedmiot:** sama nazwa, bez ostrzeżenia i bez czerwieni.
 - **Bez pola na ręczny kod:** użytkownicy nie odczytają kodu z metki. Skaner ma ukryte pole w `base.html`.
+- **Ekran się nie przewija** na telefonie. Rusza się tylko lista „Następne”, gdy się nie mieści.

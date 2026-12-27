@@ -126,10 +126,50 @@
     border-bottom: 1px solid #6b6b6b;
 }
 .picking .pick-next li span:last-child { font-weight: 700; white-space: nowrap; }
+
+/* Telefon: ekran stoi w miejscu, przewija sie tylko lista. */
+@media (max-width: 767px) {
+    html, body { overflow: hidden; overscroll-behavior: none; }
+    footer { display: none; }
+    .picking {
+        position: fixed;
+        inset: 72px 0 0 0; /* pod gornym paskiem, jak padding body */
+        display: flex;
+        flex-direction: column;
+        max-width: none;
+        padding: 0;
+    }
+    /* Awaryjnie (telefon poziomo, bardzo duza czcionka) przewija sie calosc nad przyciskami */
+    .picking .pick-body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+        padding: 0.5rem 0.5rem 0;
+        overflow-y: auto;
+    }
+    .picking .pick-body > * { flex-shrink: 0; }
+    .picking .pick-label { min-height: 0; }
+    .picking .pick-next {
+        display: flex;
+        flex: 1 0 6rem;
+        flex-direction: column;
+        height: 0;
+        margin-top: 0.75rem;
+    }
+    .picking .pick-next ul {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .picking .pick-actions { position: static; width: 100%; }
+}
 </style>
 {% endblock %}
 {% block content %}
 <div class="picking" x-data="picking()" x-cloak>
+    <div class="pick-body">
     <div class="pick-head">
         <h1>Zbieranie zamówień</h1>
         <span class="pick-total" id="picking-total" x-text="'Zostało: ' + total"></span>
@@ -170,6 +210,8 @@
                 </li>
             </template>
         </ul>
+    </div>
+
     </div>
 
     <div class="pick-actions" x-show="current">
