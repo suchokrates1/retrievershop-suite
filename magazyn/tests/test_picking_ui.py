@@ -100,9 +100,12 @@ def test_zbieranie_krok_po_kroku(page, live_server):  # noqa: F811
     page.get_by_role("button", name="Pomiń na razie").click()
     assert heard(9) == "Szukamy: Szelki Lumen L żółte"
     assert scan("99999", 10) == "Nie rozpoznano. Zeskanuj ponownie"
-    # Wolniejszy skaner: kod trafia do pola i jest zatwierdzany Enterem
-    page.fill("#picking-barcode", OTHER)
-    page.press("#picking-barcode", "Enter")
+    # Po dotknieciu ekranu skaner sam odzyskuje ukryte pole, wiec przerwy w kodzie nie szkodza
+    page.clock.run_for(600)
+    assert page.evaluate("document.activeElement.id") == "barcode-scanner-input"
+    assert page.locator(".picking input").count() == 0
+    page.fill("#barcode-scanner-input", OTHER)
+    page.press("#barcode-scanner-input", "Enter")
     assert heard(11) == "Szelki Lumen L żółte. Zebrano. Kolejny: Smycz Active M granatowa"
 
 
@@ -251,7 +254,7 @@ def test_zbieranie_na_telefonie(page, live_server, width):  # noqa: F811
         for text in ("Pomiń na razie", "Zebrane bez skanu"):
             box = page.get_by_role("button", name=text, exact=True).bounding_box()
             assert box["height"] >= 60 and box["y"] > 400 and box["y"] + box["height"] <= 560
-    # Przewiniete do konca pole kodu nie chowa sie pod przyciskami
-    field = page.locator("#picking-barcode").bounding_box()
+    # Po przewinieciu do konca lista nie chowa sie pod przyciskami
+    last = page.locator("#picking-next li").last.bounding_box()
     actions = page.locator(".pick-actions").bounding_box()
-    assert field["y"] + field["height"] <= actions["y"]
+    assert last["y"] + last["height"] <= actions["y"]

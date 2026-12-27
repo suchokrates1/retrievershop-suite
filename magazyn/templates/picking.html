@@ -96,8 +96,7 @@
 }
 .picking .pick-button:active { background-color: #fff; color: #000; }
 .picking .pick-undo { min-height: 3.5rem; flex-shrink: 0; }
-.picking button:focus-visible,
-.picking input:focus-visible {
+.picking button:focus-visible {
     outline: 4px solid #fff;
     outline-offset: 3px;
 }
@@ -127,19 +126,6 @@
     border-bottom: 1px solid #6b6b6b;
 }
 .picking .pick-next li span:last-child { font-weight: 700; white-space: nowrap; }
-
-.picking .pick-code { margin-top: 1.5rem; }
-.picking .pick-code label { display: block; margin-bottom: 0.4rem; }
-.picking .pick-code input {
-    width: 100%;
-    height: 3.75rem;
-    padding: 0 1rem;
-    border: 2px solid #a3a3a3;
-    border-radius: 0.5rem;
-    background-color: #000;
-    color: #fff;
-    font-size: 1.25rem;
-}
 </style>
 {% endblock %}
 {% block content %}
@@ -185,12 +171,6 @@
             </template>
         </ul>
     </div>
-
-    <form class="pick-code" data-no-loader="1" @submit.prevent>
-        <label for="picking-barcode">Kod wpisywany ręcznie</label>
-        <input type="text" id="picking-barcode" inputmode="numeric" enterkeyhint="done"
-               autocomplete="off" data-barcode-source="manual">
-    </form>
 
     <div class="pick-actions" x-show="current">
         <button type="button" class="pick-button" x-show="items.length > 1" @click="skip()">Pomiń na razie</button>
