@@ -1,69 +1,180 @@
 {% extends "base.html" %}
+{% block styles %}
+<style>
+/* Projekt: design-system/retrievershop-magazyn/pages/picking.md
+   Selektory z .picking, bo reset Tailwinda laduje sie pozniej i wygrywa z pojedyncza klasa. */
+.picking {
+    max-width: 700px;
+    margin: 0 auto;
+    padding-bottom: 7rem; /* miejsce na przyciski na dole */
+    font-size: 1.25rem;
+    line-height: 1.3;
+}
+.picking .pick-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+.picking .pick-head h1 { font-size: 1.25rem; }
+.picking .pick-total { font-weight: 700; white-space: nowrap; }
+
+.picking .pick-label {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+    width: 100%;
+    min-height: 17rem;
+    padding: 1.25rem;
+    border-radius: 0.5rem;
+    background-color: #ffd60a;
+    color: #000;
+    text-align: left;
+    touch-action: manipulation;
+}
+.picking .pick-label.is-done { background-color: #4ade80; }
+.picking .pick-label:active { filter: brightness(0.88); }
+.picking .pick-name {
+    font-size: clamp(2.2rem, 11vw, 4rem);
+    font-weight: 800;
+    line-height: 1.08;
+    overflow-wrap: anywhere;
+}
+.picking .pick-quantity {
+    padding: 0.35rem 0.9rem;
+    border-radius: 0.375rem;
+    background: #000;
+    color: #ffd60a;
+    font-size: 2rem;
+    font-weight: 800;
+    line-height: 1.2;
+}
+.picking .pick-hint {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: auto;
+    font-weight: 600;
+}
+.picking .pick-hint .bi { font-size: 1.75rem; line-height: 1; }
+.picking .pick-hint.is-blocked {
+    width: 100%;
+    padding: 0.9rem 1rem;
+    border-radius: 0.375rem;
+    background: #000;
+    color: #fff;
+}
+
+.picking .pick-message {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-left: 0.5rem solid #fff;
+    background: #2b2b2b;
+    color: #fff;
+    font-weight: 600;
+}
+.picking .pick-message.is-success { border-color: #4ade80; }
+.picking .pick-message.is-error { border-color: #ff8a8a; }
+
+.picking .pick-button {
+    min-height: 4.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 2px solid #fff;
+    border-radius: 0.5rem;
+    background-color: #000;
+    color: #fff;
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.15;
+    touch-action: manipulation;
+}
+.picking .pick-button:active { background-color: #fff; color: #000; }
+.picking .pick-undo { min-height: 3.5rem; flex-shrink: 0; }
+.picking button:focus-visible {
+    outline: 4px solid #fff;
+    outline-offset: 3px;
+}
+
+.picking .pick-actions {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 30;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 0.5rem;
+    max-width: 700px;
+    margin: 0 auto;
+    padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
+    background: #000;
+}
+
+.picking .pick-next { margin-top: 1.5rem; }
+.picking .pick-next h2 { font-size: 1.25rem; font-weight: 700; text-align: left; }
+.picking .pick-next li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding: 0.9rem 0;
+    border-bottom: 1px solid #6b6b6b;
+}
+.picking .pick-next li span:last-child { font-weight: 700; white-space: nowrap; }
+</style>
+{% endblock %}
 {% block content %}
-<div class="max-w-[700px] mx-auto" x-data="picking()" x-cloak>
-    <div class="flex items-center justify-between gap-2 mb-3">
-        <h2 class="mb-0"><i class="bi bi-basket mr-2"></i>Zbieranie zamówień</h2>
-        <span class="badge badge-lg whitespace-nowrap" id="picking-total" x-text="'Zostało: ' + total + ' szt.'"></span>
+<div class="picking" x-data="picking()" x-cloak>
+    <div class="pick-head">
+        <h1>Zbieranie zamówień</h1>
+        <span class="pick-total" id="picking-total" x-text="'Zostało: ' + total"></span>
     </div>
 
-    <button type="button" class="btn btn-warning w-full mb-3" x-show="voiceBlocked" @click="repeat()">
-        <i class="bi bi-volume-up mr-1"></i>Włącz odczyt głosowy
+    <!-- Szukany przedmiot: dotkniecie powtarza komunikat i odblokowuje glos -->
+    <button type="button" id="picking-label" class="pick-label" :class="{ 'is-done': !current }" @click="repeat()">
+        <span id="picking-current" class="pick-name" x-text="current ? current.name : 'Wszystko zebrane'"></span>
+        <span class="pick-quantity" x-show="current?.quantity > 1" x-text="pieces(current?.quantity)"></span>
+        <span x-show="current && !current.scannable">
+            Tej rzeczy nie ma w magazynie, więc skan jej nie rozpozna. Gdy ją masz, wybierz „Zebrane bez skanu”.
+        </span>
+        <span x-show="!current">Nowe zamówienia pojawią się tu same.</span>
+        <span class="pick-hint" :class="{ 'is-blocked': voiceBlocked }">
+            <i class="bi bi-volume-up-fill" aria-hidden="true"></i>
+            <span x-text="voiceBlocked ? 'Dotknij, żeby włączyć głos' : 'Dotknij, żeby powtórzyć'"></span>
+        </span>
     </button>
-    <div class="alert alert-error mb-3" role="alert" x-show="offline">
+
+    <div class="pick-message is-error" role="alert" x-show="offline">
         Brak połączenia z magazynem. Lista może być nieaktualna.
     </div>
 
-    <!-- Szukany przedmiot -->
-    <div class="card bg-base-200 border-2 border-success p-5 text-center" x-show="current">
-        <div class="text-base-content/80">Szukamy</div>
-        <div id="picking-current" class="text-3xl font-bold my-2" x-text="current?.name"></div>
-        <div class="text-xl" x-show="current?.quantity > 1" x-text="pieces(current?.quantity)"></div>
-        <div class="text-sm text-warning mt-1" x-show="current && !current.scannable">
-            Pozycja bez powiązania z magazynem. Potwierdź ją przyciskiem „Zebrane bez skanu”.
-        </div>
-        <div class="flex flex-wrap justify-center gap-2 mt-4">
-            <button type="button" class="btn btn-primary" @click="repeat()">
-                <i class="bi bi-volume-up mr-1"></i>Powtórz
-            </button>
-            <button type="button" class="btn btn-neutral" @click="skip()" :disabled="items.length < 2">
-                <i class="bi bi-skip-forward mr-1"></i>Pomiń na razie
-            </button>
-            <button type="button" class="btn btn-outline" @click="manual(current)">
-                <i class="bi bi-check-lg mr-1"></i>Zebrane bez skanu
-            </button>
-        </div>
-    </div>
-    <div class="card bg-base-200 p-6 text-center" x-show="!current">
-        <i class="bi bi-check-circle text-success text-5xl"></i>
-        <div class="text-xl font-semibold mt-2">Wszystko zebrane</div>
-        <div class="text-base-content/80">Nowe zamówienia pojawią się tu same.</div>
-    </div>
-
     <!-- Ostatni skan -->
-    <div class="alert mt-3" role="status" x-show="message" :class="'alert-' + messageType">
+    <div class="pick-message" role="status" x-show="message" :class="'is-' + messageType">
         <span id="picking-message" x-text="message"></span>
-        <button type="button" class="btn btn-sm" x-show="lastPick" @click="undo()">
-            <i class="bi bi-arrow-counterclockwise mr-1"></i>Cofnij
-        </button>
+        <button type="button" class="pick-button pick-undo" x-show="lastPick" @click="undo()">Cofnij</button>
     </div>
-
-    <form class="mt-3" data-no-loader="1" @submit.prevent>
-        <label for="picking-barcode" class="sr-only">Kod kreskowy</label>
-        <input type="text" id="picking-barcode" class="input input-bordered w-full text-center"
-               placeholder="Zeskanuj lub wpisz kod" autocomplete="off" data-barcode-source="manual">
-    </form>
 
     <!-- Reszta listy -->
-    <div class="mt-4" x-show="items.length > 1">
-        <h3 class="text-lg font-semibold mb-1">Następne</h3>
-        <ul class="divide-y divide-base-300" id="picking-next">
+    <div class="pick-next" x-show="items.length > 1">
+        <h2>Następne</h2>
+        <ul id="picking-next">
             <template x-for="item in items.slice(1)" :key="item.key">
-                <li class="flex justify-between items-center py-2">
+                <li>
                     <span x-text="item.name"></span>
-                    <span class="badge badge-info whitespace-nowrap" x-text="item.quantity + ' szt.'"></span>
+                    <span x-text="item.quantity + ' szt.'"></span>
                 </li>
             </template>
         </ul>
+    </div>
+
+    <div class="pick-actions" x-show="current">
+        <button type="button" class="pick-button" x-show="items.length > 1" @click="skip()">Pomiń na razie</button>
+        <button type="button" class="pick-button" @click="manual(current)">Zebrane bez skanu</button>
     </div>
 </div>
 {% endblock %}
