@@ -99,8 +99,95 @@ def test_zbieranie_krok_po_kroku(page, live_server):  # noqa: F811
     assert heard(8) == "Nowe zamówienie. Szukamy: Smycz Active M granatowa"
     page.get_by_role("button", name="Pomiń na razie").click()
     assert heard(9) == "Szukamy: Szelki Lumen L żółte"
-    assert scan("99999", 10) == "Nieznany kod"
+    assert scan("99999", 10) == "Nie rozpoznano. Zeskanuj ponownie"
     # Wolniejszy skaner: kod trafia do pola i jest zatwierdzany Enterem
     page.fill("#picking-barcode", OTHER)
     page.press("#picking-barcode", "Enter")
     assert heard(11) == "Szelki Lumen L żółte. Zebrano. Kolejny: Smycz Active M granatowa"
+
+
+def _keys(page, code, gaps=None, *, delay=5):
+    """Prawdziwe klawisze ze skanera; ``gaps`` to przerwa (ms) przed znakiem o danym numerze."""
+    for index, char in enumerate(code):
+        if gaps and index in gaps:
+            page.wait_for_timeout(gaps[index])
+        page.keyboard.press(char)
+        page.wait_for_timeout(delay)
+    page.keyboard.press("Enter")
+
+
+def test_pakowanie_glosem_i_skaner_z_przerwami(page, live_server):  # noqa: F811
+    from magazyn.db import get_session
+    from magazyn.models.printing import PrintedOrder
+    from magazyn.models.products import Product, ProductSize
+
+    belt, leash = "6900000000201", "6900000000202"
+    app, port = live_server["app"], live_server["port"]
+    with app.app_context():
+        with get_session() as db:
+            ids = []
+            for code, category, series, color, size in (
+                (belt, "Pas samochodowy", "Premium", "Różowy", "Uniwersalny"),
+                (leash, "Smycz", "Handy", "czarna", "Uniwersalny"),
+            ):
+                product = Product(category=category, series=series, color=color)
+                product.sizes = [ProductSize(size=size, quantity=5, barcode=code)]
+                db.add(product)
+                db.flush()
+                ids.append(product.sizes[0].id)
+        _add_order("ui-pack", [(ids[0], 1)])
+        _add_order("ui-many", [(ids[0], 2), (ids[1], 1)])
+        with get_session() as db:
+            db.add(PrintedOrder(
+                order_id="ui-pack", printed_at="2026-12-27T10:00:00",
+                last_order_data='{"products": [], "package_ids": ["PACK777888"], "shipping": "Paczkomat"}',
+            ))
+            db.add(PrintedOrder(
+                order_id="ui-many", printed_at="2026-12-27T10:00:00",
+                last_order_data='{"products": [], "package_ids": ["PACK999000"], "shipping": "Kurier"}',
+            ))
+
+    page.add_init_script(SPEECH_SPY)
+    _login(page, port, app)
+    page.goto(f"http://127.0.0.1:{port}/")
+
+    def heard(count):
+        page.wait_for_function("(n) => window.__said.length >= n", arg=count, timeout=5000)
+        said = page.evaluate("window.__said")
+        assert len(said) == count
+        return said[-1][0]
+
+    _keys(page, "PACK777888")
+    assert heard(1) == "Paczkomat zawiera: Pas różowy"
+    # Przerwy, ktore wczesniej ucinaly poczatek kodu
+    _keys(page, leash, {3: 120, 8: 200})
+    assert heard(2) == "Smycz Handy czarna"
+    # Przerwa dluzsza niz limit: ratuje tresc ukrytego pola
+    _keys(page, belt, {6: 450})
+    assert heard(3) == "Pas różowy. Spakowano"
+    _keys(page, belt[5:])
+    assert heard(4) == "Nie rozpoznano. Zeskanuj ponownie"
+
+    # Kilka sztuk: postep po trafieniu, sama nazwa przy nadmiarowej
+    for number, (code, text) in enumerate((
+        ("PACK999000", "Kurier zawiera: Pas różowy, 2 sztuki, Smycz Handy czarna"),
+        (leash, "Smycz Handy czarna. Spakowane 1 z 3"),
+        (leash, "Smycz Handy czarna"),
+        (belt, "Pas różowy. Spakowane 2 z 3"),
+        (belt, "Pas różowy. Spakowano"),
+    ), start=5):
+        _keys(page, code)
+        assert heard(number) == text
+
+    # Bez pola na kod przerwy w skanie tez nie szkodza
+    page.evaluate("document.getElementById('barcode-scanner-input').remove(); document.activeElement.blur()")
+    _keys(page, leash, {4: 150})
+    assert heard(10) == "Smycz Handy czarna"
+
+    # Zwykle pisanie w polu formularza nie jest skanem
+    page.evaluate("document.body.insertAdjacentHTML('afterbegin', '<input id=\"zwykle\">')")
+    page.focus("#zwykle")
+    _keys(page, "smycz", delay=90)
+    page.wait_for_timeout(300)
+    assert page.input_value("#zwykle") == "smycz"
+    assert len(page.evaluate("window.__said")) == 10

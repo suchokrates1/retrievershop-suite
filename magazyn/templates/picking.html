@@ -179,7 +179,7 @@ document.addEventListener('alpine:init', () => {
                 this.setItems(data.items);
                 if (data.status === 'unknown') {
                     this.show('Nieznany kod: ' + barcode, 'error');
-                    this.say('Nieznany kod');
+                    this.say('Nie rozpoznano. Zeskanuj ponownie');
                 } else {
                     // Rzecz spoza listy: sama nazwa, bez komentarza
                     this.show(data.name, 'info');

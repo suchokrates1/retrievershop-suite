@@ -55,13 +55,17 @@ def _log_scan(scan_type: str, barcode: str, success: bool, result_data=None, err
     )
 
 
-def _check_and_auto_pack():
-    """Sprawdź, czy ostatnie skany pozwalają automatycznie spakować zamówienie."""
+def _check_and_auto_pack() -> dict | None:
+    """Sprawdź, czy ostatnie skany pakują zamówienie. Zwraca postęp po trafionej sztuce."""
     result = check_and_auto_pack(session, log=current_app.logger)
     if result.state_modified:
         session.modified = True
     if result.flash_message:
         flash(result.flash_message, result.flash_category or 'info')
+    if result.progress is None:
+        return None
+    done, total = result.progress
+    return {"done": done, "total": total}
 
 
 # ============================================================================
@@ -92,10 +96,10 @@ def barcode_scan():
             'scan_key': f"{barcode}:{scan_timestamp:.6f}",
         }
         
-        _check_and_auto_pack()
+        packing = _check_and_auto_pack()
         
         flash(f'Znaleziono produkt: {result["short_name"]}')
-        return jsonify(result)
+        return jsonify({**result, "packing": packing})
     
     _log_scan('product', barcode, False, error_message="Nie znaleziono produktu")
     flash("Nie znaleziono produktu o podanym kodzie kreskowym", "error")
@@ -132,7 +136,7 @@ def label_barcode_scan():
         'timestamp': time.time()
     }
     
-    _check_and_auto_pack()
+    packing = _check_and_auto_pack()
 
     delivery_method = order_data.get("shipping") or order_data.get("delivery_method") or ""
     courier_code = order_data.get("courier_code") or order_data.get("delivery_package_module") or ""
@@ -147,7 +151,7 @@ def label_barcode_scan():
     
     _log_scan('label', barcode, True, response)
     
-    return jsonify(response)
+    return jsonify({**response, "packing": packing})
 
 
 @bp.route("/scan_label")

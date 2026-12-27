@@ -7,7 +7,7 @@ import pytest
 from magazyn.db import get_session
 from magazyn.domain.dashboard import DashboardService
 from magazyn.domain.product_short_names import inflect_color, short_product_name
-from magazyn.models.orders import Order, OrderProduct
+from magazyn.models.orders import Order, OrderProduct, OrderStatusLog
 from magazyn.models.printing import PrintedOrder
 from magazyn.models.products import Product, ProductSize
 from magazyn.settings_store import settings_store
@@ -143,3 +143,14 @@ def test_strona_glowna_uzywa_skrotow(client, login, paczka):
         returns = [{"order_id": "ORD-S", "items": [{"name": paczka, "quantity": 1}]}]
         assert service._with_short_names(returns)[0]["items"][0]["name"] == "Pas czarny"
     assert client.get("/").status_code == 200
+
+
+def test_spakowanie_jest_w_odpowiedzi_skanu(client, login, paczka):
+    with get_session() as db:
+        db.add(OrderStatusLog(order_id="ORD-S", status="wydrukowano"))
+    assert client.post("/label_scan", json={"barcode": "ORD-S"}).get_json()["packing"] is None
+    scans = [
+        client.post("/barcode_scan", json={"barcode": "6900000000001"}).get_json()["packing"]
+        for _ in range(2)
+    ]
+    assert scans == [{"done": 1, "total": 2}, {"done": 2, "total": 2}]
