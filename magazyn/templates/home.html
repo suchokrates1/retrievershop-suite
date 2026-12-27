@@ -20,6 +20,27 @@
     font-size: 0.9rem;
     border-bottom: 1px solid oklch(0.4 0.01 250 / 0.18);
 }
+.btn.home-action.btn-neutral {
+    color: #fff;
+}
+/* Telefon: duze kafle z podpisem, latwe do zobaczenia i trafienia */
+@media (max-width: 639px) {
+    .btn.home-action {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        justify-content: center;
+        gap: 0.35rem;
+        height: auto;
+        min-height: 6rem;
+        padding: 0.6rem 0.25rem;
+        font-size: 1rem;
+        line-height: 1.15;
+    }
+    .btn.home-action .bi {
+        font-size: 2.5rem;
+        line-height: 1;
+    }
+}
 </style>
 {% endblock %}
 
@@ -37,24 +58,24 @@
     </div>
 
     <!-- Quick Actions Bar -->
-    <div class="grid grid-cols-6 gap-1 sm:flex sm:flex-wrap sm:gap-2 mb-4">
-        <a href="{{ url_for('products.items') }}" class="btn btn-primary btn-sm sm:btn-md">
-            <i class="bi bi-box sm:mr-1"></i><span class="hidden sm:inline">Produkty</span>
+    <div class="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap mb-4">
+        <a href="{{ url_for('products.items') }}" class="btn btn-primary home-action">
+            <i class="bi bi-box sm:mr-1"></i><span>Produkty</span>
         </a>
-        <a href="{{ url_for('orders.orders_list') }}" class="btn btn-success btn-sm sm:btn-md">
-            <i class="bi bi-receipt sm:mr-1"></i><span class="hidden sm:inline">Zamówienia</span>
+        <a href="{{ url_for('orders.orders_list') }}" class="btn btn-success home-action">
+            <i class="bi bi-receipt sm:mr-1"></i><span>Zamówienia</span>
         </a>
-        <a href="{{ url_for('products.import_invoice') }}" class="btn btn-info btn-sm sm:btn-md">
-            <i class="bi bi-file-earmark-plus sm:mr-1"></i><span class="hidden sm:inline">Import faktury</span>
+        <a href="{{ url_for('products.import_invoice') }}" class="btn btn-info home-action">
+            <i class="bi bi-file-earmark-plus sm:mr-1"></i><span>Import faktury</span>
         </a>
-        <a href="{{ url_for('scanning.barcode_scan_page', next=url_for('home')) }}" class="btn btn-neutral btn-sm sm:btn-md">
-            <i class="bi bi-upc-scan sm:mr-1"></i><span class="hidden sm:inline">Skanuj kod</span>
+        <a href="{{ url_for('scanning.barcode_scan_page', next=url_for('home')) }}" class="btn btn-neutral home-action">
+            <i class="bi bi-upc-scan sm:mr-1"></i><span>Skanuj kod</span>
         </a>
-        <a href="{{ url_for('picking.picking_page') }}" class="btn btn-accent btn-sm sm:btn-md" title="Zbieraj zamówienia" aria-label="Zbieraj zamówienia">
-            <i class="bi bi-basket sm:mr-1"></i><span class="hidden sm:inline">Zbieraj zamówienia</span>
+        <a href="{{ url_for('picking.picking_page') }}" class="btn btn-accent home-action" title="Zbieraj zamówienia" aria-label="Zbieraj zamówienia">
+            <i class="bi bi-basket sm:mr-1"></i><span>Zbieraj zamówienia</span>
         </a>
-        <a href="{{ url_for('allegro.offers_and_prices') }}" class="btn btn-warning btn-sm sm:btn-md">
-            <i class="bi bi-shop sm:mr-1"></i><span class="hidden sm:inline">Allegro</span>
+        <a href="{{ url_for('allegro.offers_and_prices') }}" class="btn btn-warning home-action">
+            <i class="bi bi-shop sm:mr-1"></i><span>Allegro</span>
         </a>
     </div>
 

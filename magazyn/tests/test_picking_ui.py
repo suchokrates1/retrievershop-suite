@@ -86,7 +86,7 @@ def test_zbieranie_krok_po_kroku(page, live_server):  # noqa: F811
     )
     assert scan(BELT, 4) == "Pas czarny. Zebrano. Nadal szukamy: Pas czarny"
     assert scan(BELT, 5) == "Pas czarny. Zebrano. Wszystko zebrane"
-    assert page.get_by_text("Nowe zamówienia pojawią się tu same").is_visible()
+    page.get_by_text("Nowe zamówienia pojawią się tu same").wait_for(timeout=5000)
 
     page.get_by_role("button", name="Cofnij").click()
     assert heard(6) == "Cofnięto. Szukamy: Pas czarny"
