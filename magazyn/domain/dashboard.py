@@ -73,7 +73,6 @@ class OrderStats:
     today: int = 0
     week: int = 0
     month: int = 0
-    pending: int = 0
     month_daily_avg: float = 0.0
 
 
@@ -210,18 +209,10 @@ class DashboardService:
             self._countable_order_clause(),
         ).count()
         
-        pending_orders = self.db.query(Order).filter(
-            Order.delivery_package_nr.is_(None),
-            Order.date_add >= tr.month_start_ts,
-            Order.date_add <= now_ts,
-            self._countable_order_clause(),
-        ).count()
-        
         return OrderStats(
             today=orders_today,
             week=orders_week,
             month=orders_month,
-            pending=pending_orders,
             month_daily_avg=self._daily_order_average(orders_month, tr.now.day),
         )
     
@@ -960,7 +951,6 @@ class DashboardService:
                 'today': order_stats.today,
                 'week': order_stats.week,
                 'month': order_stats.month,
-                'pending': order_stats.pending,
                 'month_daily_avg': order_stats.month_daily_avg,
             },
             'revenue': {
@@ -1069,7 +1059,6 @@ class DashboardService:
                 'today': order_stats.today,
                 'week': order_stats.week,
                 'month': order_stats.month,
-                'pending': order_stats.pending,
                 'month_daily_avg': order_stats.month_daily_avg,
             },
             'revenue': {

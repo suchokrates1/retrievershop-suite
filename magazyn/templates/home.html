@@ -117,24 +117,22 @@
             </div>
         </div>
 
-        <!-- Pending Orders -->
+        <!-- Pieces to pick -->
         <div>
-            <div class="home-module {% if dashboard.orders.pending > 0 %}border-l-4 border-warning{% else %}border-l-4 border-neutral{% endif %} h-full">
+            <a id="to-pick-tile" href="{{ url_for('picking.picking_page') }}" class="home-module block no-underline text-base-content {% if to_pick > 0 %}border-l-4 border-warning{% else %}border-l-4 border-neutral{% endif %} h-full">
                 <div class="p-4">
                     <div class="flex justify-between items-start">
                         <div>
-                            <h6 class="text-sm text-base-content/80 mb-2">Do wysłania</h6>
-                            <h2 class="text-3xl font-bold mb-0">{{ dashboard.orders.pending }}</h2>
+                            <h6 class="text-sm text-base-content/80 mb-2">Do zebrania</h6>
+                            <h2 class="text-3xl font-bold mb-0">{{ to_pick }}</h2>
                         </div>
-                        <i class="bi bi-box-seam text-4xl {% if dashboard.orders.pending > 0 %}text-warning/40{% else %}text-neutral/40{% endif %}"></i>
+                        <i class="bi bi-basket text-4xl {% if to_pick > 0 %}text-warning/40{% else %}text-neutral/40{% endif %}"></i>
                     </div>
                 </div>
                 <div class="px-6 pb-4 pt-0">
-                    <a href="{{ url_for('orders.orders_list') }}" class="text-base-content/80 hover:text-base-content no-underline">
-                        <small><i class="bi bi-arrow-right mr-1"></i>Zobacz zamówienia</small>
-                    </a>
+                    <small class="text-base-content/80"><i class="bi bi-arrow-right mr-1"></i>Zbieraj zamówienia</small>
                 </div>
-            </div>
+            </a>
         </div>
 
         <!-- Inventory Status -->

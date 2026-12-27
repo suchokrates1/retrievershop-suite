@@ -1,5 +1,6 @@
 """Zbieranie zamowien: co trafia na liste, skany, cofanie i ponowna synchronizacja."""
 
+import re
 import time
 from datetime import datetime
 
@@ -136,6 +137,22 @@ def test_strona_i_skrot_na_glownej(client, login, sizes):
     _order("o1", [(sizes[BELT], 1)])
     assert "Zbieranie zamówień" in client.get("/zbieranie/").get_data(as_text=True)
     assert "/zbieranie/" in client.get("/").get_data(as_text=True)
+
+
+def _tile(client):
+    html = client.get("/").get_data(as_text=True)
+    tile = html[html.index('id="to-pick-tile"'):]
+    tile = tile[:tile.index("</a>")]
+    assert 'href="/zbieranie/"' in tile and "Do zebrania" in tile
+    return int(re.search(r"<h2[^>]*>(\d+)</h2>", tile).group(1))
+
+
+def test_kafel_na_glownej_liczy_sztuki_do_zebrania(client, login, sizes):
+    assert _tile(client) == 0
+    _order("o1", [(sizes[BELT], 2), (sizes[LEASH], 1)])
+    assert _tile(client) == 3
+    _scan(client, BELT)
+    assert _tile(client) == 2
 
 
 def test_wymaga_logowania(client, app):

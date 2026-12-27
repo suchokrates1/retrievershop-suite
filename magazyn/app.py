@@ -212,6 +212,7 @@ def ensure_db_initialized(app_obj=None):
 def home():
     """Strona glowna - dashboard z podsumowaniem (szybki load)."""
     from .domain.dashboard import DashboardService
+    from .services.picking import pieces_to_pick
     from .settings_store import settings_store as ss
     
     username = session["username"]
@@ -219,6 +220,7 @@ def home():
     with get_session() as db:
         service = DashboardService(db, ss)
         dashboard = service.get_fast_dashboard()
+        to_pick = pieces_to_pick(db)
         
         # Dodaj aktywnosc (wymaga url_for)
         dashboard['activities'] = service.get_recent_activity(
@@ -228,7 +230,9 @@ def home():
             limit=8
         )
     
-    return render_template("home.html", username=username, dashboard=dashboard)
+    return render_template(
+        "home.html", username=username, dashboard=dashboard, to_pick=to_pick
+    )
 
 
 @bp.route("/api/dashboard/heavy")

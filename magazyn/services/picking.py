@@ -106,6 +106,11 @@ def picking_list(db, *, now: Optional[float] = None) -> list[dict[str, Any]]:
     return list(rows.values())
 
 
+def pieces_to_pick(db, *, now: Optional[float] = None) -> int:
+    """Ile sztuk zostalo do zebrania, tyle samo co "Zostalo" na ekranie zbierania."""
+    return sum(row[3] for row in _needed_by_order(db, now))
+
+
 def pick_item(db, key: str, *, now: Optional[float] = None) -> Optional[str]:
     """Zapisz jedna zebrana sztuke. Zwraca zamowienie albo None, gdy nie szukamy."""
     candidates = [row[0] for row in _needed_by_order(db, now) if row[1] == key]
@@ -152,6 +157,7 @@ __all__ = [
     "item_key",
     "pick_item",
     "picking_list",
+    "pieces_to_pick",
     "size_key",
     "undo_pick",
 ]
