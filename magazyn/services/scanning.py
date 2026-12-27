@@ -36,6 +36,8 @@ class AutoPackResult:
     flash_message: str | None = None
     flash_category: str | None = None
     state_modified: bool = False
+    # (spakowane, wszystkie) - tylko gdy ten skan trafil w brakujaca sztuke
+    progress: tuple[int, int] | None = None
 
 
 def parse_last_order_data(raw: Any) -> dict[str, Any]:
@@ -220,6 +222,7 @@ def check_and_auto_pack(
         tracked_orders = scan_state.get("scanned_products_for_order") or {}
         order_key = str(order_id)
         scanned_counts, scan_keys = _normalize_order_tracking(tracked_orders.get(order_key))
+        already_matched = _matched_scan_total(required_counts, scanned_counts)
         scan_key = _product_scan_key(last_product)
         state_modified = False
         if scan_key not in scan_keys:
@@ -233,6 +236,9 @@ def check_and_auto_pack(
         scanned_total = _matched_scan_total(required_counts, scanned_counts)
         required_total = sum(required_counts.values())
         missing_total = required_total - scanned_total
+        progress = (
+            (scanned_total, required_total) if scanned_total > already_matched else None
+        )
         if missing_total > 0:
             target_log.info(
                 "Auto-pack: Zeskanowano %s/%s produktów dla zamówienia %s",
@@ -246,6 +252,7 @@ def check_and_auto_pack(
                 flash_message=f"Zeskanowano {scanned_total}/{required_total} produktów",
                 flash_category="info",
                 state_modified=state_modified,
+                progress=progress,
             )
 
         add_order_status(
@@ -263,6 +270,7 @@ def check_and_auto_pack(
             flash_message=f"Spakowano zamówienie {order_id}!",
             flash_category="success",
             state_modified=True,
+            progress=(required_total, required_total),
         )
 
 

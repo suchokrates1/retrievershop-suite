@@ -118,6 +118,15 @@
         return `${deliveryMethod} zawiera: ${names.join(', ')}`;
     };
 
+    const buildPackingSpeechText = (packing) => {
+        if (!packing) {
+            return '';
+        }
+        return packing.done < packing.total
+            ? `Spakowane ${packing.done} z ${packing.total}`
+            : 'Spakowano';
+    };
+
     const showSuccess = (data, asLabel) => {
         const info = asLabel ? buildLabelInfoText(data) : (data.tts_name || shortName(data));
         const message = asLabel
@@ -126,16 +135,20 @@
         getResultElements().forEach((element) => showElement(element, message, SUCCESS_CLASS));
         getErrorElements().forEach((element) => hideElement(element));
         const speechMessage = asLabel ? buildLabelSpeechText(data) : buildProductSpeechText(data);
-        speak(speechMessage);
+        // Glos potwierdza tylko trafienie; zly produkt to sama nazwa
+        const packed = buildPackingSpeechText(data.packing);
+        speak(packed ? `${speechMessage}. ${packed}` : speechMessage);
         // Powiadom strony ktore chca reagowac na wynik skanu (np. remanent)
         document.dispatchEvent(new CustomEvent('barcode:scanned', { detail: data }));
     };
 
-    const showError = (message) => {
+    const UNKNOWN_CODE_SPEECH = 'Nie rozpoznano. Zeskanuj ponownie';
+
+    const showError = (message, speech) => {
         const errorMessage = message || SCAN_ERROR_MESSAGE;
         getErrorElements().forEach((element) => showElement(element, errorMessage, ERROR_CLASS));
         getResultElements().forEach((element) => hideElement(element));
-        speak(errorMessage);
+        speak(speech || errorMessage);
     };
 
     const fetchBarcode = (endpoint, barcode, csrfToken) => {
@@ -213,7 +226,7 @@
 
         const tryNext = (index) => {
             if (index >= endpoints.length) {
-                showError(SCAN_ERROR_MESSAGE);
+                showError(SCAN_ERROR_MESSAGE, UNKNOWN_CODE_SPEECH);
                 document.dispatchEvent(new CustomEvent('barcode:failed', { detail: { barcode } }));
                 if (input) {
                     input.value = '';
@@ -245,11 +258,14 @@
         constructor(options) {
             this.buffer = '';
             this.lastKeyTime = 0;
-            this.maxTimeBetweenKeys = options.maxTimeBetweenKeys || 50; // ms - scanners type very fast
+            // Skanery Bluetooth potrafia zrobic przerwe w srodku kodu. Za krotki limit
+            // kasowal poczatek i zostawala sama koncowka.
+            this.maxScannerGap = options.maxScannerGap || 300; // ms
+            // W zwyklych polach formularza tylko tempo skanera, zeby nie przejac pisania
+            this.maxFieldGap = options.maxFieldGap || 50; // ms
             this.minBarcodeLength = options.minBarcodeLength || 4;
             this.onScan = options.onScan || (() => {});
             this.enabled = true;
-            this.clearBufferTimeout = null;
         }
 
         isInputElement(element) {
@@ -258,35 +274,46 @@
             return ['input', 'textarea', 'select'].includes(tagName) || element.isContentEditable;
         }
 
+        // Pola przeznaczone na kody: ukryte pole skanera i pola recznego wpisywania
+        isScannerField(element) {
+            return Boolean(element) && (
+                element.id === 'barcode-scanner-input'
+                || (element.dataset && element.dataset.barcodeSource === 'manual')
+            );
+        }
+
+        // W polu na kod jest cala tresc, nawet gdy przerwa wyzerowala bufor
+        completeCode(field) {
+            const typed = field ? field.value.trim() : '';
+            const isFullEan = /^\d{13}$/.test(this.buffer);
+            return !isFullEan && typed.endsWith(this.buffer) ? typed : this.buffer;
+        }
+
         handleKeyDown(event) {
             if (!this.enabled) return;
 
-            const now = Date.now();
-            const timeSinceLastKey = now - this.lastKeyTime;
+            const active = document.activeElement;
+            const inInputField = this.isInputElement(active);
+            const inScannerField = this.isScannerField(active);
+            const maxGap = inInputField && !inScannerField ? this.maxFieldGap : this.maxScannerGap;
+            // Czas nacisniecia, nie obslugi: zajeta strona nie udaje przerwy w skanie
+            const now = event.timeStamp;
 
-            // Clear buffer if too much time passed (user typing normally)
-            if (timeSinceLastKey > this.maxTimeBetweenKeys && this.buffer.length > 0) {
+            if (this.buffer && now - this.lastKeyTime > maxGap) {
                 this.buffer = '';
             }
 
-            // Only intercept if NOT in an input field OR if typing is scanner-fast
-            const inInputField = this.isInputElement(document.activeElement);
-            const isScannerSpeed = timeSinceLastKey < this.maxTimeBetweenKeys;
-
             if (event.key === 'Enter' && this.buffer.length >= this.minBarcodeLength) {
-                // We have a complete barcode!
-                const barcode = this.buffer;
+                const barcode = this.completeCode(inScannerField ? active : null);
                 this.buffer = '';
-                this.lastKeyTime = 0;
 
                 // Always block propagation when we have a barcode to process.
-                // Without this, the hidden input keydown handler also fires if Enter
-                // arrives >50ms after the last character (common on some scanners),
+                // Without this, the hidden input keydown handler also fires,
                 // causing a double POST and scanned_qty += 2.
                 event.preventDefault();
                 event.stopPropagation();
-                if (inInputField && document.activeElement.value) {
-                    document.activeElement.value = '';
+                if (inInputField && active.value) {
+                    active.value = '';
                 }
 
                 this.onScan(barcode);
@@ -295,26 +322,8 @@
 
             // Only capture printable characters
             if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
-                // For input fields - only track if scanner-speed or starting fresh
-                if (inInputField) {
-                    if (this.buffer.length === 0 || isScannerSpeed) {
-                        this.buffer += event.key;
-                        this.lastKeyTime = now;
-                    } else {
-                        // User is typing normally - reset
-                        this.buffer = '';
-                    }
-                } else {
-                    // Not in input - capture everything
-                    this.buffer += event.key;
-                    this.lastKeyTime = now;
-                }
-
-                // Auto-clear buffer after timeout
-                clearTimeout(this.clearBufferTimeout);
-                this.clearBufferTimeout = setTimeout(() => {
-                    this.buffer = '';
-                }, 200);
+                this.buffer += event.key;
+                this.lastKeyTime = now;
             }
         }
     }
@@ -326,7 +335,6 @@
 
         // Initialize global barcode detector
         const globalDetector = new GlobalBarcodeDetector({
-            maxTimeBetweenKeys: 50,
             minBarcodeLength: 4,
             onScan: (barcode) => {
                 console.log('[Scanner] Detected barcode:', barcode, 'mode:', BARCODE_MODE);
