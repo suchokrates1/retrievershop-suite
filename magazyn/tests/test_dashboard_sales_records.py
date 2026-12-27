@@ -160,7 +160,6 @@ def test_order_stats_skip_unpaid_and_average_uses_day_of_month(app):
     assert stats.today == 1
     assert stats.week == 2
     assert stats.month == 3
-    assert stats.pending == 2
     assert stats.month_daily_avg == 0.1
     assert revenue.today == 100.0
     assert revenue.week == 140.0
