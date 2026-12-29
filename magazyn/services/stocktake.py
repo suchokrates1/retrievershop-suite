@@ -7,6 +7,9 @@ Zasady:
   sprzedaz, dostawy i zwroty z czasu remanentu zostaja zachowane.
 - Brak skanu nie znaczy "zero". Nieskanowane pozycje zeruje tylko jawne
   wskazanie kategorii policzonej w calosci.
+- ``final_qty`` to stan koncowy zamrozony przy zakonczeniu: ruchy po skanie sa
+  juz w nim, a sztuki sprzedane i jeszcze niespakowane odjete. Z niego powstaje
+  PDF, wiec pozniejsza sprzedaz nie zmienia protokolu.
 - Kazdy skan (takze nieznany kod) trafia do ``scan_logs``.
 """
 
@@ -18,8 +21,10 @@ from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy import func
 
+from ..domain.order_status_query import order_ids_in_status
+from ..models.orders import OrderProduct
 from ..models.printing import ScanLog
-from ..models.products import ProductSize
+from ..models.products import ProductSize, Sale
 from ..models.stocktakes import Stocktake, StocktakeItem
 from .stock_adjust import apply_stock_adjustment
 
@@ -29,6 +34,8 @@ NO_CATEGORY = "Bez kategorii"
 SCAN_TYPE_PREFIX = "stocktake:"
 UNDONE_TYPE_PREFIX = "stocktake_undone:"
 MANUAL_BARCODE = "recznie"
+# Sprzedane, ale stan schodzi dopiero przy pakowaniu.
+WAITING_FOR_PACKING = ("pobrano", "wydrukowano", "blad_druku")
 
 
 def _scan_type(stocktake_id: int) -> str:
@@ -165,6 +172,56 @@ def refresh_unscanned(db, stocktake: Stocktake) -> None:
             item.expected_qty = ps.quantity
 
 
+def sold_waiting_for_packing(db) -> Dict[int, int]:
+    """Sztuki sprzedane, ktore nie zeszly jeszcze ze stanu (rozmiar -> ilosc)."""
+    packed = db.query(Sale.order_id).filter(Sale.order_id.isnot(None))
+    rows = (
+        db.query(OrderProduct.product_size_id, func.sum(OrderProduct.quantity))
+        .filter(
+            OrderProduct.product_size_id.isnot(None),
+            OrderProduct.order_id.in_(order_ids_in_status(WAITING_FOR_PACKING)),
+            ~OrderProduct.order_id.in_(packed),
+        )
+        .group_by(OrderProduct.product_size_id)
+        .all()
+    )
+    return {size_id: int(quantity or 0) for size_id, quantity in rows}
+
+
+def freeze_final(db, stocktake: Stocktake) -> None:
+    """Zapisz stan koncowy kazdej pozycji. Stanow magazynowych nie zmienia."""
+    waiting = sold_waiting_for_packing(db)
+    for item in stocktake.items:
+        ps = item.product_size or db.get(ProductSize, item.product_size_id)
+        if ps is None:
+            continue
+        counted_difference = item.scanned_qty - item.expected_qty if item.scanned_qty else 0
+        item.final_qty = max(
+            (ps.quantity or 0) + counted_difference - waiting.get(item.product_size_id, 0), 0
+        )
+
+
+def protocol_rows(stocktake: Stocktake) -> List[dict]:
+    """Pozycje protokolu: tylko to, co na koniec bylo na stanie."""
+    rows = []
+    for item in stocktake.items:
+        if not item.final_qty:
+            continue
+        ps = item.product_size
+        product = ps.product if ps else None
+        rows.append(
+            {
+                "product_name": product.name if product else "Nieznany",
+                "color": (product.color if product else "") or "",
+                "size": (ps.size if ps else "") or "",
+                "barcode": (ps.barcode if ps else "") or "",
+                "quantity": item.final_qty,
+            }
+        )
+    rows.sort(key=lambda r: (r["product_name"], r["color"], r["size"]))
+    return rows
+
+
 def report_rows(stocktake: Stocktake) -> List[dict]:
     """Wiersze raportu: rozbieznosci, potem nieskanowane, na koncu zgodne."""
     rows = []
@@ -225,6 +282,8 @@ def apply_results(db, stocktake: Stocktake, complete_categories: Iterable[str]) 
     """Nanies roznice na biezace stany. Zwraca liczbe zmienionych i pominietych."""
     complete = set(complete_categories)
     updated = skipped = 0
+    if all(item.final_qty is None for item in stocktake.items):
+        freeze_final(db, stocktake)
     for item in stocktake.items:
         delta = item.scanned_qty - item.expected_qty
         if delta == 0:
@@ -240,6 +299,8 @@ def apply_results(db, stocktake: Stocktake, complete_categories: Iterable[str]) 
         if not item.scanned_qty and category_of(ps) not in complete:
             skipped += 1
             continue
+        if not item.scanned_qty:
+            item.final_qty = 0
         old_qty, new_qty = apply_stock_adjustment(ps, delta=delta, reason="stocktake")
         if new_qty != old_qty:
             updated += 1
@@ -261,12 +322,15 @@ __all__ = [
     "MANUAL_BARCODE",
     "apply_results",
     "countable_products",
+    "freeze_final",
     "has_untracked_scans",
     "pop_last_scan",
+    "protocol_rows",
     "record_scan",
     "refresh_unscanned",
     "register_scan",
     "report_rows",
+    "sold_waiting_for_packing",
     "unknown_scans",
     "unscanned_by_category",
 ]

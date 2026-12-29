@@ -10,6 +10,7 @@ Funkcjonalnosc:
 """
 import logging
 from datetime import datetime
+from html import escape
 
 from flask import (
     Blueprint,
@@ -336,6 +337,8 @@ def stocktake_finish(stocktake_id):
             return redirect(report_url)
 
         stocktake_service.refresh_unscanned(db, st)
+        db.flush()
+        stocktake_service.freeze_final(db, st)
         st.status = "finished"
         st.finished_at = datetime.now()
 
@@ -421,101 +424,85 @@ def stocktake_apply(stocktake_id):
 @bp.route("/stocktake/<int:stocktake_id>/pdf")
 @login_required
 def stocktake_pdf(stocktake_id):
-    """Eksport raportu remanentu do PDF."""
+    """Protokol remanentu do PDF: stan koncowy, bez pozycji z zerem."""
     with get_session() as db:
         st = db.get(Stocktake, stocktake_id)
         if not st:
             flash("Remanent nie znaleziony.", "danger")
             return redirect(url_for("stocktake.stocktake_list"))
+        if st.status != "applied":
+            flash("PDF będzie gotowy po zakończeniu remanentu i zastosowaniu stanów.", "warning")
+            endpoint = "scan" if st.status == "in_progress" else "report"
+            return redirect(url_for(f"stocktake.stocktake_{endpoint}", stocktake_id=stocktake_id))
 
-        report_items = stocktake_service.report_rows(st)
-        total_expected = sum(i["expected_qty"] for i in report_items)
-        total_scanned = sum(i["scanned_qty"] for i in report_items)
-
+        rows = stocktake_service.protocol_rows(st)
         started = st.started_at.strftime("%Y-%m-%d %H:%M") if st.started_at else ""
         finished = st.finished_at.strftime("%Y-%m-%d %H:%M") if st.finished_at else ""
 
-    # Generuj PDF
-    html_content = _build_pdf_html(
-        stocktake_id, started, finished, report_items, total_expected, total_scanned
-    )
+    html_content = _build_pdf_html(stocktake_id, started, finished, rows)
 
     try:
         from importlib import import_module
 
-        html_renderer = import_module("weasyprint").HTML
-        pdf_bytes = html_renderer(string=html_content).write_pdf()
-    except ImportError:
-        # Fallback: zwroc HTML do wydruku
+        pdf_bytes = import_module("weasyprint").HTML(string=html_content).write_pdf()
+    except (ImportError, OSError):
+        # OSError: brak bibliotek systemowych (Pango). Zwroc HTML do wydruku.
+        logger.exception("Nie mozna utworzyc PDF remanentu, zwracam HTML")
         response = make_response(html_content)
         response.headers["Content-Type"] = "text/html; charset=utf-8"
         return response
 
     response = make_response(pdf_bytes)
     response.headers["Content-Type"] = "application/pdf"
-    response.headers["Content-Disposition"] = f"attachment; filename=remanent_{stocktake_id}_{started[:10]}.pdf"
+    response.headers["Content-Disposition"] = (
+        f"attachment; filename=remanent_{stocktake_id}_{finished[:10]}.pdf"
+    )
     return response
 
 
-def _build_pdf_html(stocktake_id, started, finished, items, total_expected, total_scanned):
-    """Buduj HTML dla raportu PDF remanentu."""
-    discrepancies = sum(1 for i in items if i["status"] in ("brak", "nadwyzka"))
-    unscanned = sum(1 for i in items if i["status"] == "nieskanowany")
-
-    rows_html = ""
-    for idx, item in enumerate(items, 1):
-        diff = item["difference"]
-        if item["status"] == "nieskanowany":
-            diff_style = "color: #666;"
-            diff_text = "nie skanowano"
-        elif diff < 0:
-            diff_style = "color: red; font-weight: bold;"
-            diff_text = str(diff)
-        elif diff > 0:
-            diff_style = "color: blue; font-weight: bold;"
-            diff_text = f"+{diff}"
-        else:
-            diff_style = ""
-            diff_text = "0"
-
-        rows_html += f"""
+def _build_pdf_html(stocktake_id, started, finished, rows):
+    """Buduj HTML protokolu remanentu."""
+    rows_html = "".join(
+        f"""
         <tr>
             <td>{idx}</td>
-            <td>{item['product_name']}</td>
-            <td>{item['color']}</td>
-            <td>{item['size']}</td>
-            <td>{item['barcode']}</td>
-            <td style="text-align:center">{item['expected_qty']}</td>
-            <td style="text-align:center">{item['scanned_qty']}</td>
-            <td style="text-align:center; {diff_style}">{diff_text}</td>
+            <td>{escape(row['product_name'])}</td>
+            <td>{escape(row['color'])}</td>
+            <td>{escape(row['size'])}</td>
+            <td>{escape(row['barcode'])}</td>
+            <td class="qty">{row['quantity']}</td>
         </tr>"""
+        for idx, row in enumerate(rows, 1)
+    )
+    total = sum(row["quantity"] for row in rows)
 
     return f"""<!DOCTYPE html>
 <html lang="pl">
 <head>
     <meta charset="utf-8">
-    <title>Raport remanentu #{stocktake_id}</title>
+    <title>Protokół inwentaryzacji nr {stocktake_id}</title>
     <style>
-        body {{ font-family: Arial, sans-serif; font-size: 11px; margin: 20px; }}
+        @page {{ size: A4; margin: 15mm; }}
+        body {{ font-family: "DejaVu Sans", Arial, sans-serif; font-size: 11px; }}
         h1 {{ font-size: 18px; text-align: center; margin-bottom: 5px; }}
         .info {{ text-align: center; margin-bottom: 15px; font-size: 12px; }}
         table {{ width: 100%; border-collapse: collapse; margin-bottom: 20px; }}
+        thead {{ display: table-header-group; }}
+        tr {{ break-inside: avoid; }}
         th, td {{ border: 1px solid #333; padding: 4px 6px; text-align: left; }}
         th {{ background-color: #f0f0f0; font-weight: bold; }}
-        .summary {{ margin-top: 20px; }}
+        .qty {{ text-align: center; }}
         .signatures {{ margin-top: 60px; display: flex; justify-content: space-between; }}
-        .signature-box {{ text-align: center; width: 40%; }}
-        .signature-line {{ border-top: 1px solid #333; margin-top: 40px; padding-top: 5px; }}
+        .signature-box {{ text-align: center; width: 40%; border-top: 1px solid #333; padding-top: 5px; }}
     </style>
 </head>
 <body>
-    <h1>Protokol inwentaryzacji magazynu</h1>
+    <h1>Protokół inwentaryzacji magazynu</h1>
     <div class="info">
         Remanent nr {stocktake_id} |
-        Rozpoczeto: {started} |
-        Zakonczono: {finished}
+        Rozpoczęto: {started} |
+        Zakończono: {finished}
     </div>
-
     <table>
         <thead>
             <tr>
@@ -524,36 +511,17 @@ def _build_pdf_html(stocktake_id, started, finished, items, total_expected, tota
                 <th>Kolor</th>
                 <th>Rozmiar</th>
                 <th>EAN</th>
-                <th style="text-align:center">Stan wg systemu</th>
-                <th style="text-align:center">Stan faktyczny</th>
-                <th style="text-align:center">Roznica</th>
+                <th class="qty">Ilość</th>
             </tr>
         </thead>
-        <tbody>
-            {rows_html}
+        <tbody>{rows_html}
         </tbody>
     </table>
-
-    <div class="summary">
-        <p><strong>Podsumowanie:</strong></p>
-        <p>Ilosc pozycji: {len(items)}</p>
-        <p>Laczny stan wg systemu: {total_expected}</p>
-        <p>Laczny stan faktyczny: {total_scanned}</p>
-        <p>Pozycje z rozbieznosciami: {discrepancies}</p>
-        <p>Pozycje nieskanowane: {unscanned}</p>
-    </div>
-
-    <div class="signatures" style="display:flex; justify-content:space-between; margin-top:60px;">
-        <div class="signature-box" style="text-align:center; width:40%;">
-            <div class="signature-line" style="border-top:1px solid #333; margin-top:40px; padding-top:5px;">
-                Sporządzil(a)
-            </div>
-        </div>
-        <div class="signature-box" style="text-align:center; width:40%;">
-            <div class="signature-line" style="border-top:1px solid #333; margin-top:40px; padding-top:5px;">
-                Zatwierdzil(a)
-            </div>
-        </div>
+    <p><strong>Pozycji: {len(rows)}. Razem sztuk: {total}.</strong></p>
+    <p>Stan na chwilę zakończenia remanentu.</p>
+    <div class="signatures">
+        <div class="signature-box">Sporządził(a)</div>
+        <div class="signature-box">Zatwierdził(a)</div>
     </div>
 </body>
 </html>"""

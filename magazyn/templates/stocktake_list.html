@@ -74,7 +74,9 @@
                     <a href="{{ url_for('stocktake.stocktake_scan', stocktake_id=st.id) }}" class="btn btn-primary btn-sm">Kontynuuj</a>
                     {% else %}
                     <a href="{{ url_for('stocktake.stocktake_report', stocktake_id=st.id) }}" class="btn btn-outline btn-info btn-sm">Raport</a>
-                    <a href="{{ url_for('stocktake.stocktake_pdf', stocktake_id=st.id) }}" class="btn btn-outline btn-sm"><i class="bi bi-file-pdf"></i></a>
+                    {% if st.status == 'applied' %}
+                    <a href="{{ url_for('stocktake.stocktake_pdf', stocktake_id=st.id) }}" class="btn btn-outline btn-sm" aria-label="Pobierz PDF remanentu #{{ st.id }}"><i class="bi bi-file-pdf"></i></a>
+                    {% endif %}
                     {% endif %}
                 </td>
             </tr>

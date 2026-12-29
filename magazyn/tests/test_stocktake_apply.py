@@ -3,9 +3,11 @@
 import pytest
 
 from magazyn.db import get_session
+from magazyn.models.orders import Order, OrderProduct, OrderStatusLog
 from magazyn.models.printing import ScanLog
 from magazyn.models.products import Product, ProductSize
 from magazyn.models.stocktakes import Stocktake, StocktakeItem
+from magazyn.services import stocktake as stocktake_service
 
 
 @pytest.fixture
@@ -209,3 +211,67 @@ def test_remanent_sprzed_dziennika_nie_da_sie_zastosowac(api):
     resp = api.post(f"/stocktake/{st_id}/apply", follow_redirects=True)
     assert "nie mozna zastosowac" in resp.get_data(as_text=True)
     assert (_qty(ps), _status(st_id)) == (4, "finished")
+
+
+def _pdf(api, st_id):
+    """HTML protokolu, niezaleznie od tego, czy na maszynie jest WeasyPrint."""
+    with get_session() as db:
+        rows = stocktake_service.protocol_rows(db.get(Stocktake, st_id))
+    return {row["barcode"]: row["quantity"] for row in rows}
+
+
+def _order(order_id, ps_id, status):
+    with get_session() as db:
+        db.add(Order(order_id=order_id, platform="allegro", date_add=1, payment_done=10))
+        db.flush()
+        db.add(OrderProduct(order_id=order_id, name="Produkt", quantity=1, product_size_id=ps_id))
+        db.add(OrderStatusLog(order_id=order_id, status=status))
+
+
+def test_protokol_pokazuje_stan_koncowy_bez_zer(api):
+    packed = _product("111100001", 1)
+    waiting = _product("111100002", 1)
+    returned = _product("111100003", 1)
+    fewer = _product("111100004", 5)
+    unpaid = _product("111100005", 1)
+    _product("111100006", 2, category="Szelki")
+    _product("111100007", 0)
+    lost = _product("111100008", 3, category="Kapok")
+    st = _start(api)
+    for code in ("111100001", "111100002", "111100003", "111100005"):
+        _scan(api, st, code)
+    _scan(api, st, "111100004", 3)
+    _change_qty(packed, -1)
+    _change_qty(returned, 1)
+    _order("ord_waiting", waiting, "wydrukowano")
+    _order("ord_unpaid", unpaid, "nieoplacone")
+    _finish(api, st)
+    # Sprzedaz po zakonczeniu nie zmienia protokolu.
+    _change_qty(returned, -1)
+    _apply(api, st, ["Kapok"])
+
+    assert _pdf(api, st) == {
+        "111100003": 2,
+        "111100004": 3,
+        "111100005": 1,
+        "111100006": 2,
+    }
+    # Stan niespakowanej sztuki zejdzie dopiero przy pakowaniu.
+    assert (_qty(waiting), _qty(returned), _qty(fewer), _qty(lost)) == (1, 1, 3, 0)
+
+
+def test_pdf_dopiero_po_zastosowaniu(api):
+    _product("111100001", 1)
+    st = _start(api)
+    _scan(api, st, "111100001")
+    url = f"/stocktake/{st}/pdf"
+    assert api.get(url).headers["Location"].endswith(f"/stocktake/{st}/scan")
+    _finish(api, st)
+    assert api.get(url).headers["Location"].endswith(f"/stocktake/{st}/report")
+    assert url not in api.get(f"/stocktake/{st}/report").get_data(as_text=True)
+    _apply(api, st)
+    assert url in api.get(f"/stocktake/{st}/report").get_data(as_text=True)
+    assert url in api.get("/stocktake").get_data(as_text=True)
+    resp = api.get(url)
+    assert resp.status_code == 200
+    assert resp.mimetype in ("application/pdf", "text/html")

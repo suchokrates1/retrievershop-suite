@@ -46,6 +46,8 @@ class StocktakeItem(Base):
     expected_qty = Column(Integer, nullable=False, default=0)
     scanned_qty = Column(Integer, nullable=False, default=0)
     scanned_at = Column(DateTime, nullable=True)
+    # Stan z chwili zakonczenia: policzone, bez sprzedanych, ze zwrotami i dostawami.
+    final_qty = Column(Integer, nullable=True)
 
     stocktake = relationship("Stocktake", back_populates="items")
     product_size = relationship("ProductSize")
