@@ -23,4 +23,12 @@ def latest_status_log_ids():
     return select(ranked.c.id).where(ranked.c.rn == 1)
 
 
-__all__ = ["latest_status_log_ids"]
+def order_ids_in_status(statuses):
+    """ID zamowien, ktorych ostatni status jest jednym z podanych."""
+    return select(OrderStatusLog.order_id).where(
+        OrderStatusLog.id.in_(latest_status_log_ids()),
+        OrderStatusLog.status.in_(statuses),
+    )
+
+
+__all__ = ["latest_status_log_ids", "order_ids_in_status"]

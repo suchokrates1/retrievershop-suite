@@ -242,7 +242,8 @@ def test_units_sold_and_records_share_one_definition(app):
     assert profit["units_after_returns"] == 7
     assert records.monthly_quantity == records.daily_quantity == 8
     assert records.max_profit_amount == 10.0
-    assert revenue.month == 100.0
+    # 100 zl plus 100 zl pomniejszone o jedna oddana sztuke za 50 zl
+    assert revenue.month == 150.0
 
 
 def test_return_belongs_to_the_month_of_purchase(app):

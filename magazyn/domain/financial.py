@@ -780,6 +780,7 @@ class FinancialCalculator:
         from ..models.settings import FixedCost
         from ..services.order_status import latest_statuses_map
         from ..status_config import STATS_EXCLUDED_STATUSES
+        from .partial_returns import load_partial_returns
         from sqlalchemy import func, select
 
         total_started_at = time.perf_counter()
@@ -792,7 +793,8 @@ class FinancialCalculator:
             bool(access_token),
         )
 
-        # Wyklucz zamowienia ze zwrotem zakonczonym (status=completed)
+        # Wyklucz zamowienia ze zwrotem zakonczonym (status=completed);
+        # oddane tylko w czesci wracaja nizej, pomniejszone o zwrot
         return_order_ids = select(Return.order_id).where(
             Return.status == 'completed'
         ).distinct()
@@ -825,6 +827,16 @@ class FinancialCalculator:
             ).scalar() or 0
         else:
             products_sold = 0
+
+        partial_returns = {
+            order_id: partial
+            for order_id, partial in load_partial_returns(
+                self.db, start_timestamp, end_timestamp
+            ).items()
+            if (partial.order.payment_done or 0) > 0 or partial.order.payment_method_cod
+        }
+        orders += [partial.order for partial in partial_returns.values()]
+        products_sold += sum(p.kept_quantity for p in partial_returns.values())
         products_query_ms = (time.perf_counter() - products_query_started_at) * 1000
 
         # Zwrot nalezy do okresu ZAKUPU, nie rozliczenia: listopadowe zamowienie
@@ -898,6 +910,8 @@ class FinancialCalculator:
                 )
             else:
                 cache_hits += 1
+            if order.order_id in partial_returns:
+                breakdown = partial_returns[order.order_id].adjust(breakdown)
             total_revenue += breakdown.sale_price
             total_purchase_cost += breakdown.purchase_cost
             total_allegro_fees += breakdown.allegro_fees

@@ -16,12 +16,13 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..db import is_postgres
 from ..models.allegro import AllegroOffer
-from ..models.orders import Order, OrderProduct, OrderStatusLog
+from ..models.orders import Order, OrderProduct
 from ..models.products import Product, ProductSize, PurchaseBatch
 from ..models.returns import Return
 from ..status_config import STATS_EXCLUDED_STATUSES
 from .financial import FinancialCalculator
-from .order_status_query import latest_status_log_ids
+from .order_status_query import order_ids_in_status
+from .partial_returns import load_partial_returns
 from .product_codes import find_size_by_code
 from .product_short_names import short_product_name, size_short_name
 
@@ -148,17 +149,9 @@ class DashboardService:
         self.settings = settings_store
         self.time_ranges = TimeRanges.create()
     
-    @staticmethod
-    def _order_ids_in_status(statuses):
-        """ID zamowien, ktorych ostatni status jest jednym z podanych."""
-        return select(OrderStatusLog.order_id).where(
-            OrderStatusLog.id.in_(latest_status_log_ids()),
-            OrderStatusLog.status.in_(statuses),
-        )
-
     def _countable_order_clause(self):
         """Zlozone zamowienia: wszystkie poza nieoplaconymi."""
-        return ~Order.order_id.in_(self._order_ids_in_status(["nieoplacone"]))
+        return ~Order.order_id.in_(order_ids_in_status(["nieoplacone"]))
 
     def _sold_order_clause(self):
         """Sprzedaz: bez nieoplaconych i anulowanych, zwroty nadal sie licza.
@@ -167,7 +160,7 @@ class DashboardService:
         zwrot nie zmienia tego, ile sprzedano danego dnia czy miesiaca.
         """
         return ~Order.order_id.in_(
-            self._order_ids_in_status(sorted(STATS_EXCLUDED_STATUSES))
+            order_ids_in_status(sorted(STATS_EXCLUDED_STATUSES))
         )
 
     def get_units_sold(self) -> int:
@@ -233,7 +226,8 @@ class DashboardService:
         """Pobiera statystyki przychodow.
         
         Uzywa payment_done (rzeczywiscie zaplacona kwota) zamiast price_brutto,
-        aby byc spojny z kalkulacja zysku. Wyklucza zwroty (completed)
+        aby byc spojny z kalkulacja zysku. Wyklucza zwroty (completed),
+        a przy zwrocie czesci zamowienia odejmuje tylko oddane sztuki,
         oraz zamowienia nieoplacone i anulowane.
         """
         from sqlalchemy import select as sa_select
@@ -244,6 +238,10 @@ class DashboardService:
             Return.status == 'completed'
         ).distinct()
         
+        partial_returns = load_partial_returns(
+            self.db, min(tr.week_start_ts, tr.month_start_ts), int(tr.now.timestamp()) + 1
+        ).values()
+
         def calc_revenue(from_timestamp: int) -> float:
             result = self.db.query(
                 func.sum(Order.payment_done)
@@ -254,7 +252,12 @@ class DashboardService:
                 ~Order.order_id.in_(return_order_ids),
                 self._sold_order_clause(),
             ).scalar()
-            return float(result or 0)
+            kept = sum(
+                max(float(p.order.payment_done or 0) - float(p.refunded), 0.0)
+                for p in partial_returns
+                if p.order.date_add >= from_timestamp
+            )
+            return float(result or 0) + kept
         
         return RevenueStats(
             today=calc_revenue(tr.today_start),
@@ -822,6 +825,17 @@ class DashboardService:
             month_bucket
         ).all()
 
+        monthly_profit = {row.month_key: float(row.profit or 0) for row in profit_rows}
+        calculator = FinancialCalculator(self.db, self.settings)
+        for partial in load_partial_returns(self.db).values():
+            breakdown = calculator.get_cached_order_profit(partial.order)
+            if breakdown is None:
+                continue
+            month = datetime.fromtimestamp(partial.order.date_add).strftime('%Y-%m')
+            monthly_profit[month] = monthly_profit.get(month, 0.0) + float(
+                partial.adjust(breakdown).profit
+            )
+
         daily_date, daily_quantity = self._resolve_tied_record(
             [(row.day_key, int(row.qty or 0)) for row in daily_rows],
             self._format_day_label,
@@ -831,7 +845,7 @@ class DashboardService:
             self._format_month_label,
         )
         max_profit_month, max_profit_amount = self._resolve_tied_record(
-            [(row.month_key, float(row.profit or 0)) for row in profit_rows],
+            list(monthly_profit.items()),
             self._format_month_label,
         )
 
