@@ -460,6 +460,11 @@ def stocktake_pdf(stocktake_id):
     return response
 
 
+def _money(value):
+    """1234.5 -> 1 234,50 (twarda spacja, zeby kwota sie nie lamala)."""
+    return f"{value:,.2f}".replace(",", "\u00a0").replace(".", ",")
+
+
 def _build_pdf_html(stocktake_id, started, finished, rows):
     """Buduj HTML protokolu remanentu."""
     rows_html = "".join(
@@ -471,10 +476,19 @@ def _build_pdf_html(stocktake_id, started, finished, rows):
             <td>{escape(row['size'])}</td>
             <td>{escape(row['barcode'])}</td>
             <td class="qty">{row['quantity']}</td>
+            <td class="money">{_money(row['unit_cost']) if row['unit_cost'] is not None else 'brak ceny'}</td>
+            <td class="money">{_money(row['value']) if row['value'] is not None else 'brak ceny'}</td>
         </tr>"""
         for idx, row in enumerate(rows, 1)
     )
     total = sum(row["quantity"] for row in rows)
+    total_value = sum(row["value"] for row in rows if row["value"] is not None)
+    unpriced = sum(1 for row in rows if row["value"] is None)
+    unpriced_html = (
+        f"<p><strong>Uwaga: {unpriced} poz. bez ceny zakupu, nie ma ich w wartości.</strong></p>"
+        if unpriced
+        else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="pl">
@@ -483,7 +497,7 @@ def _build_pdf_html(stocktake_id, started, finished, rows):
     <title>Protokół inwentaryzacji nr {stocktake_id}</title>
     <style>
         @page {{ size: A4; margin: 15mm; }}
-        body {{ font-family: "DejaVu Sans", Arial, sans-serif; font-size: 11px; }}
+        body {{ font-family: "DejaVu Sans", Arial, sans-serif; font-size: 10px; }}
         h1 {{ font-size: 18px; text-align: center; margin-bottom: 5px; }}
         .info {{ text-align: center; margin-bottom: 15px; font-size: 12px; }}
         table {{ width: 100%; border-collapse: collapse; margin-bottom: 20px; }}
@@ -492,6 +506,7 @@ def _build_pdf_html(stocktake_id, started, finished, rows):
         th, td {{ border: 1px solid #333; padding: 4px 6px; text-align: left; }}
         th {{ background-color: #f0f0f0; font-weight: bold; }}
         .qty {{ text-align: center; }}
+        .money {{ text-align: right; }}
         .signatures {{ margin-top: 60px; display: flex; justify-content: space-between; }}
         .signature-box {{ text-align: center; width: 40%; border-top: 1px solid #333; padding-top: 5px; }}
     </style>
@@ -512,12 +527,15 @@ def _build_pdf_html(stocktake_id, started, finished, rows):
                 <th>Rozmiar</th>
                 <th>EAN</th>
                 <th class="qty">Ilość</th>
+                <th class="money">Cena zakupu brutto (zł)</th>
+                <th class="money">Wartość (zł)</th>
             </tr>
         </thead>
         <tbody>{rows_html}
         </tbody>
     </table>
-    <p><strong>Pozycji: {len(rows)}. Razem sztuk: {total}.</strong></p>
+    <p><strong>Pozycji: {len(rows)}. Razem sztuk: {total}. Wartość: {_money(total_value)} zł.</strong></p>
+    {unpriced_html}
     <p>Stan na chwilę zakończenia remanentu.</p>
     <div class="signatures">
         <div class="signature-box">Sporządził(a)</div>

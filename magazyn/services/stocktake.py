@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import json
 import logging
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy import func
 
+from ..db import TWOPLACES
+from ..domain.financial import FinancialCalculator
 from ..domain.order_status_query import order_ids_in_status
 from ..models.orders import OrderProduct
 from ..models.printing import ScanLog
@@ -189,7 +192,11 @@ def sold_waiting_for_packing(db) -> Dict[int, int]:
 
 
 def freeze_final(db, stocktake: Stocktake) -> None:
-    """Zapisz stan koncowy kazdej pozycji. Stanow magazynowych nie zmienia."""
+    """Zapisz stan koncowy i cene zakupu pozycji. Stanow magazynowych nie zmienia.
+
+    Cena to biezaca srednia, a gdy system ma zero sztuk - ostatnia dostawa.
+    """
+    calculator = FinancialCalculator(db)
     waiting = sold_waiting_for_packing(db)
     for item in stocktake.items:
         ps = item.product_size or db.get(ProductSize, item.product_size_id)
@@ -199,6 +206,9 @@ def freeze_final(db, stocktake: Stocktake) -> None:
         item.final_qty = max(
             (ps.quantity or 0) + counted_difference - waiting.get(item.product_size_id, 0), 0
         )
+        if item.final_qty:
+            cost = Decimal(calculator.get_purchase_cost_for_product(ps.product_id, ps.size))
+            item.final_unit_cost = cost.quantize(TWOPLACES, rounding=ROUND_HALF_UP) or None
 
 
 def protocol_rows(stocktake: Stocktake) -> List[dict]:
@@ -209,6 +219,7 @@ def protocol_rows(stocktake: Stocktake) -> List[dict]:
             continue
         ps = item.product_size
         product = ps.product if ps else None
+        cost = Decimal(str(item.final_unit_cost)) if item.final_unit_cost else None
         rows.append(
             {
                 "product_name": product.name if product else "Nieznany",
@@ -216,6 +227,8 @@ def protocol_rows(stocktake: Stocktake) -> List[dict]:
                 "size": (ps.size if ps else "") or "",
                 "barcode": (ps.barcode if ps else "") or "",
                 "quantity": item.final_qty,
+                "unit_cost": cost,
+                "value": cost * item.final_qty if cost is not None else None,
             }
         )
     rows.sort(key=lambda r: (r["product_name"], r["color"], r["size"]))
@@ -301,7 +314,11 @@ def apply_results(db, stocktake: Stocktake, complete_categories: Iterable[str]) 
             continue
         if not item.scanned_qty:
             item.final_qty = 0
-        old_qty, new_qty = apply_stock_adjustment(ps, delta=delta, reason="stocktake")
+        # Przy zerowym stanie nie ma sredniej, wiec nadwyzka weszlaby za 0 zl.
+        unit_price = item.final_unit_cost if delta > 0 and not ps.quantity else None
+        old_qty, new_qty = apply_stock_adjustment(
+            ps, delta=delta, unit_price=unit_price, reason="stocktake"
+        )
         if new_qty != old_qty:
             updated += 1
     stocktake.status = "applied"

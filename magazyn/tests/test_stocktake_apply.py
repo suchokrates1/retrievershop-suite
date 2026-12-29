@@ -1,11 +1,14 @@
 """Testy zatwierdzania remanentu: co zmienia stany, a czego nie wolno ruszyc."""
 
+from decimal import Decimal
+
 import pytest
 
+from magazyn.blueprints.stocktake import _build_pdf_html
 from magazyn.db import get_session
 from magazyn.models.orders import Order, OrderProduct, OrderStatusLog
 from magazyn.models.printing import ScanLog
-from magazyn.models.products import Product, ProductSize
+from magazyn.models.products import Product, ProductSize, PurchaseBatch
 from magazyn.models.stocktakes import Stocktake, StocktakeItem
 from magazyn.services import stocktake as stocktake_service
 
@@ -275,3 +278,37 @@ def test_pdf_dopiero_po_zastosowaniu(api):
     resp = api.get(url)
     assert resp.status_code == 200
     assert resp.mimetype in ("application/pdf", "text/html")
+
+
+def test_protokol_ma_cene_i_wartosc_z_chwili_zakonczenia(api):
+    priced = _product("111100001", 3, value=100)
+    found = _product("111100002", 0)
+    _product("111100003", 1, value=0)
+    with get_session() as db:
+        size = db.get(ProductSize, found)
+        db.add(PurchaseBatch(
+            product_id=size.product_id, size=size.size, quantity=1, price=45.5,
+            purchase_date="2026-11-17",
+        ))
+    st = _start(api)
+    _scan(api, st, "111100001", 3)
+    _scan(api, st, "111100002")
+    _finish(api, st)
+    # Pozniejsza dostawa po innej cenie nie zmienia protokolu.
+    with get_session() as db:
+        db.get(ProductSize, priced).stock_value = 999
+    _apply(api, st)
+
+    with get_session() as db:
+        # Nadwyzka przy stanie 0 wchodzi po cenie ostatniej dostawy, nie za 0 zl.
+        assert db.get(ProductSize, found).stock_value == Decimal("45.50")
+        rows = stocktake_service.protocol_rows(db.get(Stocktake, st))
+    values = {r["barcode"]: (r["unit_cost"], r["value"]) for r in rows}
+    assert values == {
+        "111100001": (Decimal("33.33"), Decimal("99.99")),
+        "111100002": (Decimal("45.50"), Decimal("45.50")),
+        "111100003": (None, None),
+    }
+    html = _build_pdf_html(st, "", "", rows)
+    assert "Wartość: 145,49 zł" in html
+    assert "1 poz. bez ceny zakupu" in html

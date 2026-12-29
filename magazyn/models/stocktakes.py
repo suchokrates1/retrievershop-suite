@@ -1,6 +1,6 @@
 """Modele remanentu."""
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import relationship
 
 from .base import Base
@@ -48,6 +48,8 @@ class StocktakeItem(Base):
     scanned_at = Column(DateTime, nullable=True)
     # Stan z chwili zakonczenia: policzone, bez sprzedanych, ze zwrotami i dostawami.
     final_qty = Column(Integer, nullable=True)
+    # Cena zakupu brutto za sztuke z tej samej chwili.
+    final_unit_cost = Column(Numeric(10, 2), nullable=True)
 
     stocktake = relationship("Stocktake", back_populates="items")
     product_size = relationship("ProductSize")
