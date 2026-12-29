@@ -4,6 +4,7 @@ from decimal import Decimal
 from magazyn.db import get_session
 from magazyn.domain.dashboard import DashboardService, TimeRanges
 from magazyn.models.orders import Order, OrderProduct, OrderStatusLog
+from magazyn.models.returns import Return
 from magazyn.settings_store import settings_store
 
 
@@ -196,6 +197,48 @@ def test_home_page_renders_sales_records_module(client, login, app):
     assert "Rekord sprzedaży" in html
     assert "Rekord dzienny:" in html
     assert "Rekord miesięczny:" in html
-    assert "Największy realny zysk:" in html
+    assert "(przed kosztami stałymi i Ads)" in html
     assert "02.04.2026" in html
     assert "7 szt." in html
+
+
+def test_units_sold_and_records_share_one_definition(app):
+    """Zwrot nie obniza sprzedazy ani rekordu, a anulowane i nieoplacone sie nie licza."""
+    now = datetime(2026, 12, 29, 13, 0, 0)
+    when = datetime(2026, 12, 17, 10, 0, 0)
+    ts = int(when.timestamp())
+
+    with app.app_context():
+        with get_session() as db:
+            for order_id, qty, status in (
+                ("ord_ok", 5, "dostarczono"),
+                ("ord_returned", 3, "zwrot"),
+                ("ord_cancelled", 2, "anulowano"),
+                ("ord_unpaid", 4, "nieoplacone"),
+            ):
+                _add_order(db, order_id, ts, qty, profit=Decimal("10.00"))
+                db.flush()
+                _status(db, order_id, status, when)
+            db.add(Return(order_id="ord_returned", status="completed", items_json="[]"))
+
+        with get_session() as db:
+            service = DashboardService(db, settings_store)
+            service.time_ranges = TimeRanges(
+                now=now,
+                today_start=int(datetime(2026, 12, 29).timestamp()),
+                week_start_ts=int(datetime(2026, 12, 28).timestamp()),
+                month_start_ts=int(datetime(2026, 12, 1).timestamp()),
+                prev_week_start_ts=int(datetime(2026, 12, 21).timestamp()),
+                current_month_name="Grudzien",
+            )
+            profit = service.get_profit_stats()
+            records = service.get_sales_records()
+            revenue = service.get_revenue_stats()
+            orders = service.get_order_stats()
+
+    assert orders.month == 3
+    assert profit["units_sold"] == 8
+    assert profit["products_sold"] == 5
+    assert records.monthly_quantity == records.daily_quantity == 8
+    assert records.max_profit_amount == 10.0
+    assert revenue.month == 100.0

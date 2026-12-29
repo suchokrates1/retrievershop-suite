@@ -211,12 +211,15 @@
                                 </template>
                                 <template x-if="!loading && profit">
                                     <div>
-                                        <div class="text-3xl font-bold text-info mb-1" x-text="profit.products_sold"></div>
+                                        <div class="text-3xl font-bold text-info mb-1" x-text="profit.units_sold"></div>
                                         <div class="text-sm text-base-content/80">Sprzedanych szt.</div>
+                                        <template x-if="profit.units_sold !== profit.products_sold">
+                                            <div class="text-base-content/80 text-sm" x-text="'po zwrotach: ' + profit.products_sold"></div>
+                                        </template>
                                         <template x-if="profit.returns_count > 0">
                                             <div class="text-warning text-sm mt-1">
                                                 <i class="bi bi-arrow-return-left mr-1"></i>
-                                                <span x-text="profit.returns_count + ' zwrot' + returnsEnding(profit.returns_count) + ' (' + profit.returned_qty + ' szt.)'"></span>
+                                                <span x-text="profit.returns_count + ' zwrot' + returnsEnding(profit.returns_count) + ' (' + profit.returned_qty + ' szt.) rozliczon' + (profit.returns_count === 1 ? 'y' : profit.returns_count < 5 ? 'e' : 'ych') + ' w tym miesiącu'"></span>
                                             </div>
                                         </template>
                                         <template x-if="!profit.returns_count || profit.returns_count === 0">
@@ -260,7 +263,7 @@
                     </div>
                     <div class="divider my-2"></div>
                     <div class="flex justify-between items-center px-1">
-                        <small>Największy realny zysk:</small>
+                        <small>Największy zysk <span class="text-base-content/80">(przed kosztami stałymi i Ads)</span>:</small>
                         <div class="flex items-center gap-1">
                             {% if dashboard.sales_records.max_profit_month %}
                             <span class="badge badge-success">{{ "%.0f"|format(dashboard.sales_records.max_profit_amount) }} zł</span>
@@ -793,7 +796,7 @@ document.addEventListener('alpine:init', () => {
         returnsEnding(count) {
             if (count === 1) return '';
             if (count < 5) return 'y';
-            return 'ow';
+            return 'ów';
         },
 
         profitTooltip() {

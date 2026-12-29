@@ -19,7 +19,9 @@ from ..models.allegro import AllegroOffer
 from ..models.orders import Order, OrderProduct, OrderStatusLog
 from ..models.products import Product, ProductSize, PurchaseBatch
 from ..models.returns import Return
+from ..status_config import STATS_EXCLUDED_STATUSES
 from .financial import FinancialCalculator
+from .order_status_query import latest_status_log_ids
 from .product_codes import find_size_by_code
 from .product_short_names import short_product_name, size_short_name
 
@@ -146,31 +148,42 @@ class DashboardService:
         self.settings = settings_store
         self.time_ranges = TimeRanges.create()
     
-    def _unpaid_order_ids(self):
-        """ID zamowien, ktorych ostatni status to nieoplacone."""
-        ranked = (
-            select(
-                OrderStatusLog.order_id.label("order_id"),
-                OrderStatusLog.status.label("status"),
-                func.row_number()
-                .over(
-                    partition_by=OrderStatusLog.order_id,
-                    order_by=(
-                        desc(OrderStatusLog.timestamp),
-                        desc(OrderStatusLog.id),
-                    ),
-                )
-                .label("rn"),
-            )
-            .subquery()
-        )
-        return select(ranked.c.order_id).where(
-            ranked.c.rn == 1,
-            ranked.c.status == "nieoplacone",
+    @staticmethod
+    def _order_ids_in_status(statuses):
+        """ID zamowien, ktorych ostatni status jest jednym z podanych."""
+        return select(OrderStatusLog.order_id).where(
+            OrderStatusLog.id.in_(latest_status_log_ids()),
+            OrderStatusLog.status.in_(statuses),
         )
 
     def _countable_order_clause(self):
-        return ~Order.order_id.in_(self._unpaid_order_ids())
+        """Zlozone zamowienia: wszystkie poza nieoplaconymi."""
+        return ~Order.order_id.in_(self._order_ids_in_status(["nieoplacone"]))
+
+    def _sold_order_clause(self):
+        """Sprzedaz: bez nieoplaconych i anulowanych, zwroty nadal sie licza.
+
+        Jedna definicja dla licznika sztuk, rekordow i bestsellerow. Pozniejszy
+        zwrot nie zmienia tego, ile sprzedano danego dnia czy miesiaca.
+        """
+        return ~Order.order_id.in_(
+            self._order_ids_in_status(sorted(STATS_EXCLUDED_STATUSES))
+        )
+
+    def get_units_sold(self) -> int:
+        """Sztuki sprzedane w biezacym miesiacu (przed odjeciem zwrotow)."""
+        tr = self.time_ranges
+        return int(
+            self.db.query(func.sum(OrderProduct.quantity))
+            .join(Order, Order.order_id == OrderProduct.order_id)
+            .filter(
+                Order.date_add >= tr.month_start_ts,
+                Order.date_add <= int(tr.now.timestamp()),
+                self._sold_order_clause(),
+            )
+            .scalar()
+            or 0
+        )
 
     @staticmethod
     def _daily_order_average(order_count: int, day_of_month: int) -> float:
@@ -221,7 +234,7 @@ class DashboardService:
         
         Uzywa payment_done (rzeczywiscie zaplacona kwota) zamiast price_brutto,
         aby byc spojny z kalkulacja zysku. Wyklucza zwroty (completed)
-        oraz zamowienia w statusie nieoplacone.
+        oraz zamowienia nieoplacone i anulowane.
         """
         from sqlalchemy import select as sa_select
         tr = self.time_ranges
@@ -239,7 +252,7 @@ class DashboardService:
                 Order.date_add <= int(tr.now.timestamp()),
                 Order.payment_done > 0,
                 ~Order.order_id.in_(return_order_ids),
-                self._countable_order_clause(),
+                self._sold_order_clause(),
             ).scalar()
             return float(result or 0)
         
@@ -331,6 +344,7 @@ class DashboardService:
             'month_before_fixed': float(gross_profit_with_ads),
             'fixed_costs': float(summary.fixed_costs),
             'fixed_costs_list': summary.fixed_costs_list,
+            'units_sold': self.get_units_sold(),
             'products_sold': summary.products_sold,
             'returned_orders': total_returned_orders,
             'returns_count': summary.returns_count,
@@ -574,7 +588,7 @@ class DashboardService:
             func.count(func.distinct(OrderProduct.order_id)).label('order_count')
         ).join(Order).filter(
             OrderProduct.product_size_id.isnot(None),
-            self._countable_order_clause(),
+            self._sold_order_clause(),
             *date_filter
         ).group_by(OrderProduct.product_size_id).all()
 
@@ -605,7 +619,7 @@ class DashboardService:
             func.count(func.distinct(OrderProduct.order_id)).label('order_count')
         ).join(Order).filter(
             OrderProduct.product_size_id.is_(None),
-            self._countable_order_clause(),
+            self._sold_order_clause(),
             *date_filter
         ).group_by(OrderProduct.name, OrderProduct.ean).all()
 
@@ -686,7 +700,7 @@ class DashboardService:
         ).join(Order)\
         .filter(
             Order.date_add >= tr.month_start_ts,
-            self._countable_order_clause(),
+            self._sold_order_clause(),
         )\
         .group_by(OrderProduct.ean)\
         .subquery()
@@ -769,7 +783,10 @@ class DashboardService:
         return label, best_value
 
     def get_sales_records(self) -> SalesRecordsStats:
-        """Pobiera rekordy sprzedazy dziennej i miesiecznej oraz najlepszy miesiac zysku."""
+        """Pobiera rekordy sprzedazy dziennej i miesiecznej oraz najlepszy miesiac zysku.
+
+        Zysk miesiecy jest przed kosztami stalymi i Ads (nie mamy ich historii).
+        """
         return_ids = self._completed_return_order_ids()
         day_bucket = self._day_bucket_expr()
         month_bucket = self._month_bucket_expr()
@@ -777,9 +794,7 @@ class DashboardService:
         def base_filters():
             return (
                 Order.date_add.isnot(None),
-                self._paid_order_filter(),
-                ~Order.order_id.in_(return_ids),
-                self._countable_order_clause(),
+                self._sold_order_clause(),
             )
 
         daily_rows = self.db.query(
@@ -812,7 +827,7 @@ class DashboardService:
             Order.real_profit_amount.isnot(None),
             self._paid_order_filter(),
             ~Order.order_id.in_(return_ids),
-            self._countable_order_clause(),
+            self._sold_order_clause(),
         ).group_by(
             month_bucket
         ).all()
