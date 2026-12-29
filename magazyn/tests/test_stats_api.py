@@ -444,6 +444,25 @@ def test_stats_returns_summary_and_refund_metrics(client, app, login):
     assert payload["data"]["status_breakdown"]["completed"] == 1
 
 
+def test_stats_returns_follow_purchase_date(client, app, login):
+    """Zwrot zamowienia sprzed okresu nie wchodzi do odsetka tego okresu."""
+    from magazyn import stats as stats_module
+
+    stats_module._FAST_CACHE.clear()
+    _seed_order(app, "ord_ret_now", payment_done=100.0)
+    _seed_order(app, "ord_ret_old", payment_done=100.0)
+    with app.app_context():
+        with get_session() as db:
+            old = db.query(Order).filter(Order.order_id == "ord_ret_old").first()
+            old.date_add = int((datetime.now() - timedelta(days=400)).timestamp())
+    _seed_return(app, "ord_ret_now", status="completed", refund_processed=True, stock_restored=True)
+    _seed_return(app, "ord_ret_old", status="completed", refund_processed=True, stock_restored=True)
+
+    summary = client.get("/api/stats/returns").get_json()["data"]["summary"]
+    assert summary["returns_total"] == 1
+    assert summary["returns_rate"] == 100.0
+
+
 def test_stats_logistics_returns_lead_time(client, app, login):
     from magazyn import stats as stats_module
 

@@ -312,18 +312,8 @@ class DashboardService:
                 import logging
                 logging.getLogger(__name__).warning(f"Blad pobierania kosztow Ads: {e}")
         
-        # Policz zwroty
-        returned_order_ids = set(
-            r.order_id for r in self.db.query(Return.order_id).filter(
-                Return.status.in_(['completed', 'delivered', 'in_transit', 'pending'])
-            ).all()
-        )
-        total_returned_orders = self.db.query(Order).filter(
-            Order.date_add >= tr.month_start_ts,
-            Order.date_add <= now_ts,
-            Order.order_id.in_(returned_order_ids)
-        ).count() if returned_order_ids else 0
-        
+        units_sold = self.get_units_sold()
+
         # Zysk netto po odjeciu kosztow kampanii Ads
         net_profit_with_ads = summary.net_profit - ads_cost
         gross_profit_with_ads = summary.gross_profit - ads_cost
@@ -344,9 +334,9 @@ class DashboardService:
             'month_before_fixed': float(gross_profit_with_ads),
             'fixed_costs': float(summary.fixed_costs),
             'fixed_costs_list': summary.fixed_costs_list,
-            'units_sold': self.get_units_sold(),
+            'units_sold': units_sold,
+            'units_after_returns': units_sold - summary.returned_qty,
             'products_sold': summary.products_sold,
-            'returned_orders': total_returned_orders,
             'returns_count': summary.returns_count,
             'returned_qty': summary.returned_qty,
             'returns_list': self._with_short_names(summary.returns_list),

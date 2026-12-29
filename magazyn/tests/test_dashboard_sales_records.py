@@ -219,7 +219,7 @@ def test_units_sold_and_records_share_one_definition(app):
                 _add_order(db, order_id, ts, qty, profit=Decimal("10.00"))
                 db.flush()
                 _status(db, order_id, status, when)
-            db.add(Return(order_id="ord_returned", status="completed", items_json="[]"))
+            db.add(Return(order_id="ord_returned", status="completed", items_json='[{"name": "Produkt testowy", "quantity": 1}]'))
 
         with get_session() as db:
             service = DashboardService(db, settings_store)
@@ -238,7 +238,41 @@ def test_units_sold_and_records_share_one_definition(app):
 
     assert orders.month == 3
     assert profit["units_sold"] == 8
-    assert profit["products_sold"] == 5
+    assert (profit["returns_count"], profit["returned_qty"]) == (1, 1)
+    assert profit["units_after_returns"] == 7
     assert records.monthly_quantity == records.daily_quantity == 8
     assert records.max_profit_amount == 10.0
     assert revenue.month == 100.0
+
+
+def test_return_belongs_to_the_month_of_purchase(app):
+    """Listopadowe zamowienie zwrocone w grudniu obciaza listopad."""
+    from magazyn.domain.financial import FinancialCalculator
+
+    november, december, january = (
+        int(datetime(y, m, 1).timestamp()) for y, m in ((2026, 11), (2026, 12), (2027, 1))
+    )
+    with app.app_context():
+        with get_session() as db:
+            _add_order(db, "ord_nov", int(datetime(2026, 11, 28, 12).timestamp()), 2)
+            _add_order(db, "ord_dec", int(datetime(2026, 12, 20, 12).timestamp()), 1)
+            for order_id, settled in (
+                ("ord_nov", datetime(2026, 12, 5, 12)),
+                ("ord_dec", datetime(2027, 1, 4, 12)),
+            ):
+                db.add(
+                    Return(
+                        order_id=order_id,
+                        status="completed",
+                        items_json='[{"name": "Produkt testowy", "quantity": 1}]',
+                        updated_at=settled,
+                    )
+                )
+
+        with get_session() as db:
+            calculator = FinancialCalculator(db, settings_store)
+            nov = calculator.get_period_summary(november, december)
+            dec = calculator.get_period_summary(december, january)
+
+    assert [r["order_id"] for r in nov.returns_list] == ["ord_nov"]
+    assert [r["order_id"] for r in dec.returns_list] == ["ord_dec"]

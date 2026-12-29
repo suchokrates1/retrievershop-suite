@@ -213,13 +213,13 @@
                                     <div>
                                         <div class="text-3xl font-bold text-info mb-1" x-text="profit.units_sold"></div>
                                         <div class="text-sm text-base-content/80">Sprzedanych szt.</div>
-                                        <template x-if="profit.units_sold !== profit.products_sold">
-                                            <div class="text-base-content/80 text-sm" x-text="'po zwrotach: ' + profit.products_sold"></div>
+                                        <template x-if="profit.returned_qty > 0">
+                                            <div class="text-base-content/80 text-sm" x-text="'po zwrotach: ' + profit.units_after_returns"></div>
                                         </template>
                                         <template x-if="profit.returns_count > 0">
                                             <div class="text-warning text-sm mt-1">
                                                 <i class="bi bi-arrow-return-left mr-1"></i>
-                                                <span x-text="profit.returns_count + ' zwrot' + returnsEnding(profit.returns_count) + ' (' + profit.returned_qty + ' szt.) rozliczon' + (profit.returns_count === 1 ? 'y' : profit.returns_count < 5 ? 'e' : 'ych') + ' w tym miesiącu'"></span>
+                                                <span x-text="profit.returns_count + ' zwrot' + returnsEnding(profit.returns_count) + ' (' + profit.returned_qty + ' szt.)'"></span>
                                             </div>
                                         </template>
                                         <template x-if="!profit.returns_count || profit.returns_count === 0">
@@ -710,7 +710,7 @@
         <div>
             <div class="home-module">
                 <div class="module-header flex justify-between items-center">
-                    <span><i class="bi bi-arrow-return-left mr-2"></i>Zwroty w tym miesiącu</span>
+                    <span><i class="bi bi-arrow-return-left mr-2"></i>Zwroty zamówień z tego miesiąca</span>
                     <span class="loading loading-spinner loading-sm text-base-content/80" x-show="loading" x-cloak></span>
                 </div>
                 <div class="p-2" id="returns-section">
@@ -735,7 +735,7 @@
                         </div>
                     </template>
                     <template x-if="!loading && returns.length === 0">
-                        <p class="text-base-content/80 text-center text-sm mb-0">Brak zwrotów w tym miesiącu</p>
+                        <p class="text-base-content/80 text-center text-sm mb-0">Brak zwrotów zamówień z tego miesiąca</p>
                     </template>
                 </div>
             </div>
@@ -803,7 +803,7 @@ document.addEventListener('alpine:init', () => {
             if (!this.profit) return '';
             let t = 'Zysk brutto: ' + Math.round(this.profit.month_before_fixed + (this.profit.ads_cost || 0)) + ' zl';
             if (this.profit.ads_cost > 0) t += '\nKoszty kampanii Ads: -' + this.profit.ads_cost.toFixed(2) + ' zl';
-            if (this.profit.returned_orders) t += '\nPominietych zwrotow: ' + this.profit.returned_orders;
+            if (this.profit.returns_count) t += '\nPominietych zwrotow: ' + this.profit.returns_count;
             if (this.profit.fixed_costs_list && this.profit.fixed_costs_list.length > 0) {
                 t += '\nKoszty stale: -' + Math.round(this.profit.fixed_costs) + ' zl';
                 this.profit.fixed_costs_list.forEach(fc => {

@@ -827,15 +827,24 @@ class FinancialCalculator:
             products_sold = 0
         products_query_ms = (time.perf_counter() - products_query_started_at) * 1000
 
-        # Zwroty zakonczone w tym okresie (wg updated_at - kiedy status zmieniono na completed)
-        start_dt_str = datetime.fromtimestamp(start_timestamp).strftime('%Y-%m-%d %H:%M:%S')
-        end_dt_str = datetime.fromtimestamp(end_timestamp).strftime('%Y-%m-%d %H:%M:%S')
+        # Zwrot nalezy do okresu ZAKUPU, nie rozliczenia: listopadowe zamowienie
+        # zwrocone w grudniu obciaza listopad, tak jak w zysku i sztukach.
         returns_query_started_at = time.perf_counter()
-        returns_in_period = self.db.query(Return).filter(
+        returns_in_period = self.db.query(Return).join(
+            Order, Order.order_id == Return.order_id
+        ).filter(
             Return.status == 'completed',
-            Return.updated_at >= start_dt_str,
-            Return.updated_at < end_dt_str,
-        ).all()
+            Order.date_add >= start_timestamp,
+            Order.date_add < end_timestamp,
+        ).order_by(Return.updated_at.desc()).all()
+        return_statuses = latest_statuses_map(
+            self.db, [ret.order_id for ret in returns_in_period]
+        )
+        returns_in_period = [
+            ret
+            for ret in returns_in_period
+            if return_statuses.get(ret.order_id) not in STATS_EXCLUDED_STATUSES
+        ]
         returns_query_ms = (time.perf_counter() - returns_query_started_at) * 1000
         returns_count = len(returns_in_period)
         returned_qty = 0

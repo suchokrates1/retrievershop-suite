@@ -174,30 +174,17 @@ def stats_returns():
 
     start_ts = _to_ts(filters.date_from)
     end_ts = _to_ts(filters.date_to)
-    start_dt = datetime.fromtimestamp(start_ts)
-    end_dt = datetime.fromtimestamp(end_ts)
 
     with get_session() as db:
         orders = _fetch_orders(db, filters, start_ts, end_ts)
         order_ids = {o.order_id for o in orders}
 
-        returns_q = db.query(Return).filter(Return.created_at >= start_dt, Return.created_at < end_dt)
-        if filters.platform != "all":
-            returns_q = returns_q.join(Order, Return.order_id == Order.order_id).filter(Order.platform == filters.platform)
-        returns_data = returns_q.all()
-
-        if filters.payment_type != "all":
-            filtered_returns = []
-            orders_map = {o.order_id: o for o in orders}
-            for ret in returns_data:
-                order = orders_map.get(ret.order_id)
-                if not order:
-                    continue
-                if filters.payment_type == "cod" and _is_cod(order):
-                    filtered_returns.append(ret)
-                if filters.payment_type == "online" and not _is_cod(order):
-                    filtered_returns.append(ret)
-            returns_data = filtered_returns
+        # Zwrot nalezy do okresu zakupu, wiec odsetek liczy te same zamowienia.
+        returns_data = (
+            db.query(Return).filter(Return.order_id.in_(order_ids)).all()
+            if order_ids
+            else []
+        )
 
         status_counts = {
             "pending": 0,
