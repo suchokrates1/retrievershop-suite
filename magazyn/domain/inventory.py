@@ -75,8 +75,8 @@ def record_delivery(
     quantity: int,
     price: Decimal,
 ):
-    """Record a delivery and update stock."""
-    record_purchase(product_id, size, quantity, price)
+    """Record a delivery and update stock. Returns units already sold before it."""
+    return record_purchase(product_id, size, quantity, price)
 
 
 def export_rows():

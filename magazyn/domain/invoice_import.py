@@ -695,9 +695,15 @@ def _import_invoice_df(
         invoice_number: Invoice/receipt number for tracking
         supplier: Supplier name
         delivery_date: Delivery date (YYYY-MM-DD), defaults to today
+
+    Zwraca sztuki odjete od razu, bo sprzedano je przed wpisaniem dostawy.
     """
+    from ..services.stock_shortage import settle_delivery
+    from .product_short_names import size_short_name
+
     if not delivery_date:
         delivery_date = datetime.now().strftime('%Y-%m-%d')
+    settled: Dict[str, int] = {}
     for _, row in df.iterrows():
         name = normalize_product_title_fragment(row.get("Nazwa", ""))
         name = resolve_product_alias(name)
@@ -833,6 +839,11 @@ def _import_invoice_df(
             ps.quantity += quantity
             # Podnies wartosc magazynu (srednia wazona) o wartosc dostawy.
             ps.stock_value = Decimal(str(ps.stock_value or 0)) + Decimal(quantity) * Decimal(str(price))
+            taken = settle_delivery(db, ps, quantity)
+            if taken:
+                label = size_short_name(ps)
+                settled[label] = settled.get(label, 0) + taken
+    return settled
 
 
 def import_invoice_rows(
@@ -850,7 +861,7 @@ def import_invoice_rows(
         delivery_date: Delivery date (YYYY-MM-DD)
     """
     df = pd.DataFrame(rows)
-    _import_invoice_df(
+    return _import_invoice_df(
         df,
         invoice_number=invoice_number,
         supplier=supplier,

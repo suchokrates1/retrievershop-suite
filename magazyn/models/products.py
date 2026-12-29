@@ -293,6 +293,9 @@ class Sale(Base):
     # przed zwrotem wiecej niz sprzedano przy czesciowych/powtorzonych zwrotach
     # tego samego zamowienia (patrz services/return_stock.py).
     quantity_returned = Column(Integer, nullable=False, default=0)
+    # Sztuki sprzedane przy zerowym stanie (dostawa jeszcze niewpisana).
+    # Wpisanie dostawy odejmuje je od stanu (patrz services/stock_shortage.py).
+    quantity_short = Column(Integer, nullable=False, default=0, server_default="0")
 
 
 class ShippingThreshold(Base):

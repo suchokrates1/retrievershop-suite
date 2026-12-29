@@ -37,6 +37,7 @@ def apply_stock_adjustment(
     delta: Optional[int] = None,
     unit_price=None,
     reason: Optional[str] = None,
+    push_woo: bool = True,
 ) -> Tuple[int, int]:
     """Rdzen korekty na juz zaladowanym ``ProductSize`` (bez otwierania sesji).
 
@@ -82,11 +83,27 @@ def apply_stock_adjustment(
         unit_price,
         reason or "-",
     )
-    if product_size.id and getattr(product_size, "woo_variation_id", None):
+    if set_to is not None or reason == "manual_decrease":
+        _drop_settled_by_hand(product_size, None if set_to is not None else -change)
+    if push_woo and product_size.id and getattr(product_size, "woo_variation_id", None):
         from .woo_stock_reconcile import maybe_push_woo_stock
 
         maybe_push_woo_stock(product_size.id, quantity=new_qty)
     return old_qty, new_qty
+
+
+def _drop_settled_by_hand(product_size: ProductSize, limit: Optional[int]) -> None:
+    """Reczna korekta juz uwzglednia sztuki sprzedane przed dostawa.
+
+    Bez tego nastepna dostawa odjelaby je drugi raz.
+    """
+    from sqlalchemy.orm import object_session
+
+    from .stock_shortage import forgive
+
+    session = object_session(product_size)
+    if session is not None:
+        forgive(session, product_size, limit)
 
 
 def adjust_stock(

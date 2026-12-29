@@ -179,10 +179,15 @@ def _restore_stock_for_return_item(
                 if sold
                 else Decimal("0")
             )
-            add_value = (unit_cost * Decimal(take)).quantize(
+            # Sztuka sprzedana przed wpisaniem dostawy nie zeszla ze stanu:
+            # zwrot znosi brak, a na stan wejdzie dopiero z ta dostawa.
+            never_taken = min(take, sale.quantity_short or 0)
+            sale.quantity_short = (sale.quantity_short or 0) - never_taken
+            back = take - never_taken
+            add_value = (unit_cost * Decimal(back)).quantize(
                 TWOPLACES, rounding=ROUND_HALF_UP
             )
-            product_size.quantity = (product_size.quantity or 0) + take
+            product_size.quantity = (product_size.quantity or 0) + back
             product_size.stock_value = Decimal(str(product_size.stock_value or 0)) + add_value
             sale.quantity_returned = (sale.quantity_returned or 0) + take
             remaining -= take

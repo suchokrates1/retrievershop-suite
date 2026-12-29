@@ -408,6 +408,7 @@ def add_delivery():
         
         errors = []
         success_count = 0
+        already_sold = 0
         
         for ean, pid, sz, qty, pr in zip(eans, ids, sizes, quantities, prices):
             ean = ean.strip() if ean else ""
@@ -421,7 +422,7 @@ def add_delivery():
                         ps = find_size_by_code(db, ean)
                         if ps:
                             # Found by EAN - use this product size
-                            record_delivery(
+                            already_sold += record_delivery(
                                 ps.product_id, ps.size, _to_int(qty), _to_decimal(pr)
                             )
                             success_count += 1
@@ -432,7 +433,7 @@ def add_delivery():
                 
                 # Fall back to product_id + size selection
                 if pid and sz:
-                    record_delivery(
+                    already_sold += record_delivery(
                         int(pid), sz, _to_int(qty), _to_decimal(pr)
                     )
                     success_count += 1
@@ -445,6 +446,8 @@ def add_delivery():
 
         if success_count > 0:
             flash(f"Dodano {success_count} pozycji dostawy", "success")
+        if already_sold:
+            flash(f"Od dostawy odjęto {already_sold} szt. sprzedane przed jej wpisaniem", "info")
         for err in errors:
             flash(err, "error")
             

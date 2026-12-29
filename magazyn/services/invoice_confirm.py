@@ -10,8 +10,10 @@ from flask import flash, session
 
 from ..db import get_session, record_purchase
 from ..domain.invoice_import import import_invoice_rows
+from ..domain.product_short_names import size_short_name
 from ..domain.products import _to_decimal, _to_int
 from ..models.products import ProductSize
+from .stock_shortage import settled_message
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,7 @@ def confirm_invoice_submission(form: Mapping[str, Any]) -> None:
     supplier = session.get("invoice_supplier")
     delivery_date = session.get("invoice_delivery_date")
     confirmed = []
+    settled: dict[str, int] = {}
     for idx, base in enumerate(rows):
         if not form.get(f"accept_{idx}"):
             continue
@@ -31,7 +34,7 @@ def confirm_invoice_submission(form: Mapping[str, Any]) -> None:
         price_val = form.get(f"price_{idx}", base.get("Cena"))
         barcode_val = form.get(f"barcode_{idx}", base.get("Barcode"))
         if ps_id:
-            _record_matched_size(
+            name, taken = _record_matched_size(
                 ps_id,
                 qty_val,
                 price_val,
@@ -40,6 +43,7 @@ def confirm_invoice_submission(form: Mapping[str, Any]) -> None:
                 supplier=supplier,
                 delivery_date=delivery_date,
             )
+            settled[name] = settled.get(name, 0) + taken
             continue
         confirmed.append(
             {
@@ -53,16 +57,21 @@ def confirm_invoice_submission(form: Mapping[str, Any]) -> None:
         )
     if confirmed:
         try:
-            import_invoice_rows(
+            taken_by_name = import_invoice_rows(
                 confirmed,
                 invoice_number=invoice_number,
                 supplier=supplier,
                 delivery_date=delivery_date,
             )
+            for name, taken in taken_by_name.items():
+                settled[name] = settled.get(name, 0) + taken
             flash("Zaimportowano fakture", "success")
         except Exception as exc:
             logger.exception("Blad podczas potwierdzania faktury")
             flash(f"Blad podczas importu faktury: {exc}", "error")
+    message = settled_message(settled)
+    if message:
+        flash(message, "info")
     _clear_invoice_session()
 
 
@@ -75,12 +84,12 @@ def _record_matched_size(
     invoice_number,
     supplier,
     delivery_date,
-) -> None:
+) -> tuple[str, int]:
     with get_session() as db:
         ps = db.query(ProductSize).filter_by(id=int(ps_id)).first()
         if not ps:
-            return
-        record_purchase(
+            return "", 0
+        return size_short_name(ps), record_purchase(
             ps.product_id,
             ps.size,
             _to_int(qty_val),

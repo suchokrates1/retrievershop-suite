@@ -29,6 +29,7 @@ from ..models.orders import OrderProduct
 from ..models.printing import ScanLog
 from ..models.products import ProductSize, Sale
 from ..models.stocktakes import Stocktake, StocktakeItem
+from . import stock_shortage
 from .stock_adjust import apply_stock_adjustment
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,10 @@ def sold_waiting_for_packing(db) -> Dict[int, int]:
     return {size_id: int(quantity or 0) for size_id, quantity in rows}
 
 
+def _surplus_already_sold(db, item: StocktakeItem, ps: ProductSize, surplus: int) -> int:
+    return min(surplus, stock_shortage.outstanding(db, ps, since=item.scanned_at))
+
+
 def freeze_final(db, stocktake: Stocktake) -> None:
     """Zapisz stan koncowy i cene zakupu pozycji. Stanow magazynowych nie zmienia.
 
@@ -203,6 +208,9 @@ def freeze_final(db, stocktake: Stocktake) -> None:
         if ps is None:
             continue
         counted_difference = item.scanned_qty - item.expected_qty if item.scanned_qty else 0
+        # Nadwyzka mogla zostac sprzedana po skanie, zanim weszla na stan.
+        if counted_difference > 0:
+            counted_difference -= _surplus_already_sold(db, item, ps, counted_difference)
         item.final_qty = max(
             (ps.quantity or 0) + counted_difference - waiting.get(item.product_size_id, 0), 0
         )
@@ -314,6 +322,8 @@ def apply_results(db, stocktake: Stocktake, complete_categories: Iterable[str]) 
             continue
         if not item.scanned_qty:
             item.final_qty = 0
+        if delta > 0:
+            delta -= stock_shortage.forgive(db, ps, limit=delta, since=item.scanned_at)
         # Przy zerowym stanie nie ma sredniej, wiec nadwyzka weszlaby za 0 zl.
         unit_price = item.final_unit_cost if delta > 0 and not ps.quantity else None
         old_qty, new_qty = apply_stock_adjustment(

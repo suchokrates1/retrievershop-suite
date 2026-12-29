@@ -156,10 +156,13 @@ def _restore_sale(db, sale: Sale, woo_pushes: list) -> bool:
         .first()
     )
     qty = sale.quantity or 0
-    if size_row is not None and qty > 0:
-        size_row.quantity = (size_row.quantity or 0) + qty
-        size_row.stock_value = Decimal(str(size_row.stock_value or 0)) + Decimal(
-            str(sale.purchase_cost or 0)
+    # Bez sztuk, ktore nie zeszly ze stanu, bo dostawy jeszcze nie wpisano.
+    back = qty - (sale.quantity_short or 0)
+    if size_row is not None and back > 0:
+        size_row.quantity = (size_row.quantity or 0) + back
+        value = Decimal(str(sale.purchase_cost or 0)) * back / qty
+        size_row.stock_value = Decimal(str(size_row.stock_value or 0)) + value.quantize(
+            Decimal("0.01")
         )
         woo_pushes.append((size_row.id, size_row.woo_variation_id, size_row.quantity))
     db.delete(sale)

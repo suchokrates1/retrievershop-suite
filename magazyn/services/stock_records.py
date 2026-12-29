@@ -19,6 +19,7 @@ from sqlalchemy import desc
 
 from ..domain.product_codes import learn_code
 from ..models.products import Product, ProductSize, PurchaseBatch, Sale
+from .stock_shortage import settle_delivery
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +71,12 @@ def record_purchase(
     invoice_number=None,
     supplier=None,
     notes=None,
-) -> None:
-    """Dodaj wpis dostawy (historia) i podnies stan oraz wartosc magazynu."""
+) -> int:
+    """Dodaj wpis dostawy (historia) i podnies stan oraz wartosc magazynu.
+
+    Zwraca liczbe sztuk od razu odjetych, bo sprzedano je przed wpisaniem dostawy.
+    """
+    settled = 0
     purchase_date = purchase_date or datetime.datetime.now().strftime("%Y-%m-%d")
     with session_factory() as session:
         price = decimal_converter(price)
@@ -95,6 +100,7 @@ def record_purchase(
             product_size.stock_value = current_value + Decimal(quantity) * price
             if barcode:
                 learn_code(session, product_size, barcode, source="invoice")
+            settled = settle_delivery(session, product_size, quantity)
             size_id = product_size.id
             new_qty = product_size.quantity
             woo_vid = product_size.woo_variation_id
@@ -107,6 +113,7 @@ def record_purchase(
         from .woo_stock_reconcile import maybe_push_woo_stock
 
         maybe_push_woo_stock(size_id, quantity=new_qty)
+    return settled
 
 
 def record_sale(
@@ -237,7 +244,7 @@ def consume_stock(
                     available,
                 )
 
-        record_sale(
+        sale = record_sale(
             session,
             product_id,
             size,
@@ -249,6 +256,8 @@ def consume_stock(
             commission_fee=commission_fee,
             order_id=order_id,
         )
+        if product_size:
+            sale.quantity_short = quantity - consumed
         _log_consumed_stock(session, product_id, size, consumed, log)
 
     if size_id and woo_vid and new_qty is not None:
