@@ -1075,7 +1075,7 @@ details[open] summary::before {
         <div class="alert alert-error mb-3">
             <div>
                 <strong>UWAGA!</strong> Ta operacja jest <strong>NIEODWRACALNA</strong>.
-                Pieniadze zostana zwrocone klientowi poprzez Allegro.
+                Pieniadze zostana zwrocone klientowi {% if order.platform == 'woocommerce' %}przez sklep, na metode platnosci z zamowienia{% else %}poprzez Allegro{% endif %}.
             </div>
         </div>
 
@@ -1108,10 +1108,12 @@ details[open] summary::before {
                         <td><strong>Koszt dostawy (opcjonalnie):</strong></td>
                         <td x-text="details.deliveryAmount"></td>
                     </tr>
+                    {% if order.platform != 'woocommerce' %}
                     <tr>
                         <td><strong>Status Allegro:</strong></td>
                         <td x-text="details.allegroStatus"></td>
                     </tr>
+                    {% endif %}
                 </table>
                 </div>
 
