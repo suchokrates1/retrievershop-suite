@@ -21,6 +21,7 @@ from ..domain.returns import (
 )
 from ..models.orders import Order, OrderStatusLog
 from ..models.returns import Return, ReturnStatusLog
+from ..domain.order_platform import is_woo_order
 from .return_notifications import get_order_products_summary
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,11 @@ def create_return_from_order(
         resolved_items = (
             items if items is not None else get_order_products_summary(db_order)
         )
+        # Sklep nie ma API zwrotow Allegro: kwote liczymy z cen pozycji.
+        if items is None and is_woo_order(db_order):
+            for item, product in zip(resolved_items, db_order.products):
+                if product.price_brutto is not None:
+                    item["price_brutto"] = float(product.price_brutto)
         return_record = Return(
             order_id=order_id,
             status=status,

@@ -12,6 +12,7 @@ from magazyn.db import get_session
 from magazyn.models.orders import Order, OrderProduct
 from magazyn.models.returns import Return
 from magazyn.services.order_status import add_order_status
+from magazyn.services.return_core import create_return_from_order
 from magazyn.services.return_refunds import check_refund_eligibility, process_refund
 from magazyn.services.return_woo import (
     upsert_return_from_woo_withdrawal,
@@ -270,3 +271,13 @@ def test_delivery_date_is_sent_to_woo_once_delivered(app):
                 db.commit()
         url = client_cls.return_value.put.call_args.args[0]
         assert url == "wp-json/wc/v3/orders/9102"
+
+
+def test_manual_return_of_woo_order_is_refundable(app):
+    with app.app_context():
+        _woo_order_with_two_items("woo_9103", 9103)
+        with get_session() as db:
+            order = db.query(Order).filter(Order.order_id == "woo_9103").first()
+        create_return_from_order(order, return_carrier="MANUAL", status="delivered")
+        _ok, _message, details = check_refund_eligibility("woo_9103")
+        assert details["total_amount"] == 150.0
