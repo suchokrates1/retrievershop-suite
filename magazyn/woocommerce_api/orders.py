@@ -56,6 +56,21 @@ def update_order_tracking(
     return updated
 
 
+def set_order_delivered_at(client: WooClient, order_id: int | str) -> None:
+    """Data doreczenia dla formularza odstapienia (WebToffee).
+
+    Tylko meta, bez zmiany statusu, wiec sklep nie wysyla drugiego maila.
+    """
+    client.put(
+        f"wp-json/wc/v3/orders/{order_id}",
+        json={
+            "meta_data": [
+                {"key": "_wbte_ewb_status_date_completed", "value": int(time.time())}
+            ]
+        },
+    )
+
+
 def parse_woo_order_to_data(order: dict) -> dict[str, Any]:
     """Zmapuj zamowienie Woo na dict zgodny z sync_order_from_data."""
     woo_id = order["id"]

@@ -11,7 +11,7 @@ import requests
 
 from ..db import get_session
 from ..domain.returns import RETURN_STATUS_PENDING
-from ..models.orders import Order
+from ..models.orders import Order, OrderProduct
 from ..models.returns import Return
 from ..settings_store import settings_store
 from .order_status import add_order_status
@@ -46,7 +46,7 @@ def _normalize_items(raw_items: Any) -> List[Dict[str, Any]]:
     for item in raw_items:
         if not isinstance(item, dict):
             continue
-        qty = item.get("quantity") or 1
+        qty = item.get("quantity") or item.get("qty") or 1
         try:
             qty = int(qty)
         except (TypeError, ValueError):
@@ -68,6 +68,21 @@ def _normalize_items(raw_items: Any) -> List[Dict[str, Any]]:
             }
         )
     return items
+
+
+def _enrich_items_from_order(db, order_id: str, items: List[Dict[str, Any]]) -> None:
+    """WebToffee podaje tylko nazwe i ilosc: cene i EAN bierzemy z zamowienia."""
+    products = db.query(OrderProduct).filter(OrderProduct.order_id == order_id).all()
+    by_name = {(p.name or "").strip().lower(): p for p in products}
+    for item in items:
+        product = by_name.get((item.get("name") or "").strip().lower())
+        if product is None:
+            continue
+        if not item.get("price_brutto") and product.price_brutto is not None:
+            item["price_brutto"] = float(product.price_brutto)
+        for field in ("ean", "sku", "product_size_id"):
+            if not item.get(field):
+                item[field] = getattr(product, field)
 
 
 def upsert_return_from_woo_withdrawal(
@@ -116,6 +131,7 @@ def upsert_return_from_woo_withdrawal(
             .first()
         )
         created = existing is None
+        _enrich_items_from_order(db, order.order_id, items)
 
     # create_return_from_order opens its own session
     return_record = create_return_from_order(

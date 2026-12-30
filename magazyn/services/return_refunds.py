@@ -278,6 +278,30 @@ def _build_refund_execution(
     return details["line_items"], None
 
 
+def _return_has_items(return_record: Return) -> bool:
+    try:
+        return bool(json.loads(return_record.items_json or "[]"))
+    except json.JSONDecodeError:
+        return True
+
+
+def _woo_items_missing_price(return_record: Return) -> bool:
+    try:
+        items = json.loads(return_record.items_json or "[]")
+    except json.JSONDecodeError:
+        return True
+    return any(
+        not (item.get("price_brutto") or (item.get("price") or {}).get("amount"))
+        for item in items
+    )
+
+
+WOO_MISSING_PRICE_MESSAGE = (
+    "Pozycja zwrotu nie ma ceny (nie pasuje do zamowienia) - "
+    "zwrot kwoty zrob recznie w panelu sklepu"
+)
+
+
 def _woo_refund_amount(
     order: Order,
     return_record: Return,
@@ -289,7 +313,9 @@ def _woo_refund_amount(
     delivery = Decimal(str(order.delivery_price or 0)).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
-    if items_amount <= 0 and order.payment_done is not None:
+    # Cala wplata tylko gdy zwrot nie ma listy pozycji. Pozycje bez ceny
+    # nie moga oznaczac "oddaj wszystko".
+    if not _return_has_items(return_record) and order.payment_done is not None:
         total_paid = Decimal(str(order.payment_done)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
@@ -339,6 +365,8 @@ def _build_woo_refund_eligibility_details(
             "Zamowienie Woo za pobraniem — uzyj zwrotu przelewem bankowym",
             details,
         )
+    if _woo_items_missing_price(return_record):
+        return False, WOO_MISSING_PRICE_MESSAGE, details
     return True, "Zwrot gotowy do realizacji: WooCommerce", details
 
 
@@ -356,6 +384,9 @@ def _process_woo_refund(
     kind = classify_woo_payment_method(order_record.payment_method)
     if _is_cod_order(order_record) or kind == "cod":
         return False, "Zamowienie Woo COD — uzyj zwrotu przelewem bankowym"
+
+    if _woo_items_missing_price(return_record):
+        return False, WOO_MISSING_PRICE_MESSAGE
 
     amount, _items, _delivery = _woo_refund_amount(
         order_record,
@@ -383,6 +414,7 @@ def _process_woo_refund(
     )
     db.commit()
 
+    correction_note = "UWAGA: korekta nie zostala wystawiona - sprawdz logi"
     try:
         from .invoice_service import generate_correction_invoice
 
@@ -393,6 +425,9 @@ def _process_woo_refund(
             include_delivery=delivery_cost_covered,
         )
         if correction["success"]:
+            correction_note = f"Korekta {correction['invoice_number']}"
+            if correction["errors"]:
+                correction_note += f" (UWAGA: {'; '.join(correction['errors'])})"
             logger.info(
                 "Korekta %s wystawiona dla zamowienia %s",
                 correction["invoice_number"],
@@ -411,7 +446,7 @@ def _process_woo_refund(
             exc,
         )
 
-    return True, f"Zwrot Woo zainicjowany (refund #{result.get('refund_id')}, {amount} PLN)"
+    return True, f"Zwrot Woo zainicjowany (refund #{result.get('refund_id')}, {amount} PLN). {correction_note}"
 
 
 def _build_refund_eligibility_details(

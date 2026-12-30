@@ -167,7 +167,34 @@ def add_order_status(
     if status in FULFILLMENT_STATUSES:
         _schedule_stock_deduction(db, order_id)
 
+    # allow_backwards = przywrocenie statusu (np. wygasly zwrot), nie doreczenie.
+    if status == "dostarczono" and not allow_backwards and order is not None:
+        _schedule_woo_delivery_date(db, order)
+
     return log
+
+
+def _schedule_woo_delivery_date(db, order) -> None:
+    """Po commicie przekaz sklepowi date doreczenia (start 14 dni na odstapienie)."""
+    from sqlalchemy import event
+
+    from ..domain.order_platform import is_woo_order
+
+    if not is_woo_order(order):
+        return
+    woo_order_id = order.external_order_id
+
+    @event.listens_for(db, "after_commit", once=True)
+    def _push(session) -> None:
+        try:
+            from ..woocommerce_api import WooClient
+            from ..woocommerce_api.orders import set_order_delivered_at
+
+            set_order_delivered_at(WooClient(), woo_order_id)
+        except Exception:
+            logger.exception(
+                "Nie przekazano daty doreczenia do Woo (zamowienie %s)", woo_order_id
+            )
 
 
 def _schedule_stock_deduction(db, order_id: str) -> None:

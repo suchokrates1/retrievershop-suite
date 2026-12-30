@@ -79,7 +79,7 @@ function rs_woo_return_build_payload($request, $order = null): array {
                 }
                 $items[] = [
                     'name' => (string) ($item['name'] ?? $item['product_name'] ?? 'Produkt'),
-                    'quantity' => (int) ($item['quantity'] ?? 1),
+                    'quantity' => (int) ($item['qty'] ?? $item['quantity'] ?? 1),
                     'product_id' => $item['product_id'] ?? null,
                     'variation_id' => $item['variation_id'] ?? null,
                     'sku' => $item['sku'] ?? null,
@@ -105,7 +105,7 @@ function rs_woo_return_build_payload($request, $order = null): array {
                 }
                 $items[] = [
                     'name' => (string) ($item['name'] ?? $item['product_name'] ?? 'Produkt'),
-                    'quantity' => (int) ($item['quantity'] ?? 1),
+                    'quantity' => (int) ($item['qty'] ?? $item['quantity'] ?? 1),
                     'product_id' => $item['product_id'] ?? null,
                     'variation_id' => $item['variation_id'] ?? null,
                     'sku' => $item['sku'] ?? null,
@@ -292,6 +292,18 @@ add_action('rest_api_init', static function () {
         },
     ]);
 });
+
+/**
+ * Od umowy mozna odstapic takze przed doreczeniem. Wtyczka liczy 14 dni od
+ * statusu "zrealizowane" i bez niego odrzuca oplacone zamowienie w realizacji.
+ * Date doreczenia magazyn zapisuje w meta, wtedy obowiazuje zwykly termin.
+ */
+add_filter('wbte_ewb_order_eligible', static function ($eligible, $order) {
+    if ($eligible || !$order instanceof WC_Order || $order->get_status() !== 'processing') {
+        return $eligible;
+    }
+    return Wbte_Ewb_Withdrawal_Period::get_period_start_date($order) === null;
+}, 10, 2);
 
 /**
  * Wymagaj powodu odstąpienia (ustawienie WebToffee).

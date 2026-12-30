@@ -9,8 +9,9 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from magazyn.db import get_session
-from magazyn.models.orders import Order
+from magazyn.models.orders import Order, OrderProduct
 from magazyn.models.returns import Return
+from magazyn.services.order_status import add_order_status
 from magazyn.services.return_refunds import check_refund_eligibility, process_refund
 from magazyn.services.return_woo import (
     upsert_return_from_woo_withdrawal,
@@ -219,3 +220,53 @@ def test_import_woo_order_refunded_reconciles(app):
             ret = db.query(Return).filter(Return.order_id == order_id).first()
             assert ret.refund_processed is True
             assert ret.status == "completed"
+
+
+def _woo_order_with_two_items(order_id, woo_id):
+    with get_session() as db:
+        db.add(
+            Order(
+                order_id=order_id,
+                external_order_id=str(woo_id),
+                platform="woocommerce",
+                customer_name="Anna Woo",
+                payment_done=Decimal("150.00"),
+                delivery_price=Decimal("0.00"),
+                payment_method="BLIK (PayU)",
+            )
+        )
+        db.add(OrderProduct(order_id=order_id, name="Obroza M", ean="111", quantity=2, price_brutto=Decimal("50.00")))
+        db.add(OrderProduct(order_id=order_id, name="Smycz", ean="222", quantity=1, price_brutto=Decimal("50.00")))
+        db.commit()
+
+
+def test_partial_webtoffee_return_is_priced_from_order(app):
+    with app.app_context():
+        _woo_order_with_two_items("woo_9100", 9100)
+        upsert_return_from_woo_withdrawal(
+            {"withdrawal_id": 91, "order_id": 9100, "items": [{"name": "Obroza M", "qty": 2}]}
+        )
+        _ok, _message, details = check_refund_eligibility("woo_9100")
+        assert details["total_amount"] == 100.0
+
+
+def test_unpriced_return_item_never_refunds_whole_order(app):
+    with app.app_context():
+        _woo_order_with_two_items("woo_9101", 9101)
+        upsert_return_from_woo_withdrawal(
+            {"withdrawal_id": 92, "order_id": 9101, "items": [{"name": "Nieznany", "qty": 1}]}
+        )
+        eligible, _message, details = check_refund_eligibility("woo_9101")
+        assert eligible is False
+        assert details["total_amount"] == 0.0
+
+
+def test_delivery_date_is_sent_to_woo_once_delivered(app):
+    with app.app_context():
+        _woo_order_with_two_items("woo_9102", 9102)
+        with patch("magazyn.woocommerce_api.WooClient") as client_cls:
+            with get_session() as db:
+                add_order_status(db, "woo_9102", "dostarczono", send_email=False)
+                db.commit()
+        url = client_cls.return_value.put.call_args.args[0]
+        assert url == "wp-json/wc/v3/orders/9102"
