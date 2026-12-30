@@ -281,3 +281,13 @@ def test_manual_return_of_woo_order_is_refundable(app):
         create_return_from_order(order, return_carrier="MANUAL", status="delivered")
         _ok, _message, details = check_refund_eligibility("woo_9103")
         assert details["total_amount"] == 150.0
+
+
+def test_order_awaiting_payment_is_not_imported(app):
+    with app.app_context():
+        result = import_woo_order(
+            {"id": 9200, "status": "on-hold", "total": "64.00", "payment_method_title": "BLIK", "line_items": []}
+        )
+        assert result["skipped"] is True
+        with get_session() as db:
+            assert db.query(Order).filter(Order.order_id == "woo_9200").first() is None

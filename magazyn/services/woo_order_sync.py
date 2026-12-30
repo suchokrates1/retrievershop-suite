@@ -56,7 +56,8 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
         return {"skipped": True, "reason": "status=refunded", "order_id": order_id}
 
     # Tylko oplacone / do realizacji
-    if woo_status in {"pending", "failed", "cancelled", "checkout-draft"}:
+    # on-hold = sklep czeka na platnosc (PayU ustawia go przed wpisaniem BLIK).
+    if woo_status in {"pending", "on-hold", "failed", "cancelled", "checkout-draft"}:
         return {"skipped": True, "reason": f"status={woo_status}", "order_id": order_id}
 
     # Takze gdy order.updated ma refunds[] — oznacz Return
