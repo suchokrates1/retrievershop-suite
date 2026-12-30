@@ -49,7 +49,8 @@ def update_order_tracking(
     try:
         client.post(
             f"wp-json/wc/v3/orders/{order_id}/notes",
-            json={"note": note, "customer_note": True},
+            # Notatka prywatna: klient dostaje jeden mail, z magazynu.
+            json={"note": note, "customer_note": False},
         )
     except Exception as exc:
         logger.warning("Nie dodano notatki Woo do zamowienia %s: %s", order_id, exc)

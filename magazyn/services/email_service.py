@@ -16,6 +16,7 @@ from email.utils import formataddr
 
 from flask import render_template
 
+from ..domain.order_platform import is_woo_order
 from ..config import settings
 from .allegro_order_notifications import send_order_message
 from .notification_delivery import DeliveryResult, is_allegro_proxy_email
@@ -296,11 +297,23 @@ def send_shipment_notification(order) -> DeliveryResult:
     ctx["tracking_url"] = tracking_url
     ctx["carrier"] = order.delivery_method or ""
 
-    html = render_template("emails/shipment_notification.html", **ctx)
+    template = "shipment_notification"
+    subject = f"Przesylka nadana - zamowienie #{ctx['order_id']} - Retriever Shop"
+    if is_woo_order(order):
+        template = "shop_order_sent"
+        number = order.external_order_id or ctx["order_id"]
+        ctx["order_id"] = number
+        subject = f"Zam\u00f3wienie #{number} jest spakowane do wysy\u0142ki - Retriever Shop"
+        # Bez potwierdzonej przesylki ShipX zwraca swoje ID zamiast numeru
+        # nadania (24 cyfry). Takiego numeru nie da sie sledzic.
+        if "inpost" in (order.courier_code or "").lower() and len(str(tracking_number)) != 24:
+            ctx["tracking_number"] = ctx["tracking_url"] = None
+
+    html = render_template(f"emails/{template}.html", **ctx)
     text = _render_message_text("shipment_notification.txt", **ctx)
     return deliver_customer_notification(
         order,
-        subject=f"Przesylka nadana - zamowienie #{ctx['order_id']} - Retriever Shop",
+        subject=subject,
         html_body=html,
         text_body=text,
     )

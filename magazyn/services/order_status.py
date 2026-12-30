@@ -18,15 +18,26 @@ logger = logging.getLogger(__name__)
 def dispatch_status_email(db, order_id: str, status: str) -> None:
     """Wyślij email do klienta przy zmianie statusu zamówienia."""
     email_type = STATUS_EMAIL_MAP.get(status)
-    if not email_type:
-        logger.debug("Email dispatch: brak mapowania dla statusu '%s'", status)
-        return
 
+    from ..domain.order_platform import is_woo_order
     from .notification_delivery import _mark_email_sent, _was_email_sent
 
     db.flush()
 
     order = db.query(Order).filter(Order.order_id == order_id).first()
+
+    # Sklep: jeden mail o zamowieniu, dopiero gdy jest etykieta z numerem paczki.
+    # "shipment" pilnuje, zeby "wyslano" nie wyslalo go drugi raz.
+    if order is not None and is_woo_order(order):
+        if status == "pobrano":
+            return
+        if status == "wydrukowano":
+            email_type = "shipment"
+
+    if not email_type:
+        logger.debug("Email dispatch: brak mapowania dla statusu '%s'", status)
+        return
+
     if not order or not order.email:
         logger.warning(
             "Email dispatch: brak zamowienia lub adresu email dla %s", order_id
