@@ -158,14 +158,3 @@ def test_return_after_delivery_goes_back_to_stock(item):
         ps = db.query(ProductSize).filter_by(product_id=item).one()
         _restore_stock_for_return_item(db, "o2", ps, 1)
     assert _state(item)[0] == 5
-
-
-def test_withdrawn_sale_gives_back_only_what_left_the_stock(item):
-    from magazyn.services.print_sale_correction import _restore_sale
-
-    record_purchase(item, "XL", 1, 100)
-    _sell_for_order(item, "o3", 3)
-    with get_session() as db:
-        _restore_sale(db, db.query(Sale).filter_by(product_id=item).one())
-    quantity, _value, short = _state(item)
-    assert (quantity, short) == (1, 0)

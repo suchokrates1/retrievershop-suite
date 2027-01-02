@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from requests.exceptions import HTTPError
 
 from ..domain.order_status_query import latest_status
 from ..allegro_api.orders import (
@@ -65,14 +66,13 @@ def sync_allegro_fulfillment(app=None, *, log: logging.Logger | None = None) -> 
                     result = _sync_order_fulfillment(db, db.get(Order, order_id), active_logger)
                 if result == "updated":
                     stats["updated"] += 1
+                elif result == "missing":
+                    stats["missing"] += 1
+                    continue
                 elif result == "skipped":
                     stats["skipped"] += 1
                 stats["checked"] += 1
             except Exception as exc:
-                if is_http_status(exc, 404):
-                    active_logger.debug("Zamowienia %s nie ma juz w Allegro, pomijam", order_id)
-                    stats["missing"] += 1
-                    continue
                 active_logger.warning("Blad sprawdzania fulfillment dla %s: %s", order_id, exc)
                 stats["errors"] += 1
     except Exception as exc:
@@ -86,7 +86,13 @@ def _sync_order_fulfillment(db, order: Order, log: logging.Logger) -> str:
     if not is_allegro_order(order):
         return "skipped"
 
-    detail = fetch_allegro_order_detail(order.external_order_id)
+    try:
+        detail = fetch_allegro_order_detail(order.external_order_id)
+    except HTTPError as exc:
+        if is_http_status(exc, 404):
+            log.debug("Zamowienia %s nie ma juz w Allegro, pomijam", order.order_id)
+            return "missing"
+        raise
 
     parsed = parse_allegro_order_to_data(detail)
     derived_status = get_allegro_internal_status(parsed)
