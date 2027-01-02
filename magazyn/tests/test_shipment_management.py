@@ -11,7 +11,6 @@ from magazyn.allegro_api.shipment_management import (
     get_shipment_details,
     get_shipment_label,
     cancel_shipment,
-    get_cancel_command_status,
     invalidate_delivery_services_cache,
 )
 from magazyn.services.print_agent_config import calculate_cod_amount
@@ -25,14 +24,6 @@ def _mock_response(json_data=None, status_code=200, content=b""):
     resp.status_code = status_code
     resp.content = content
     return resp
-
-
-def _mock_error_response(status_code):
-    resp = MagicMock()
-    resp.status_code = status_code
-    exc = Exception("HTTP error")
-    exc.response = resp
-    return exc
 
 
 SAMPLE_SENDER = {
@@ -68,7 +59,7 @@ SAMPLE_PACKAGES = [
 
 # --------------- get_delivery_services ---------------
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_delivery_services(mock_call):
     invalidate_delivery_services_cache()
     services = [{"id": {"deliveryMethodId": "svc-1", "credentialsId": None}, "name": "InPost Paczkomaty"}]
@@ -80,7 +71,7 @@ def test_get_delivery_services(mock_call):
     mock_call.assert_called_once()
 
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_delivery_services_cached(mock_call):
     invalidate_delivery_services_cache()
     services = [{"id": {"deliveryMethodId": "svc-1", "credentialsId": None}, "name": "DPD"}]
@@ -93,7 +84,7 @@ def test_get_delivery_services_cached(mock_call):
     assert mock_call.call_count == 1  # drugie wywolanie z cache
 
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_delivery_services_list_fallback(mock_call):
     """Gdy API zwraca liste zamiast obiektu z kluczem services."""
     invalidate_delivery_services_cache()
@@ -111,7 +102,7 @@ def test_invalidate_cache():
 
 # --------------- create_shipment ---------------
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_create_shipment(mock_call):
     mock_call.return_value = _mock_response({
         "commandId": "cmd-123",
@@ -134,7 +125,7 @@ def test_create_shipment(mock_call):
     assert "commandId" in body
 
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_create_shipment_with_reference(mock_call):
     mock_call.return_value = _mock_response({"commandId": "cmd-456"})
 
@@ -150,7 +141,7 @@ def test_create_shipment_with_reference(mock_call):
     assert body["input"]["referenceNumber"] == "Buty Nike Air x2"
 
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_create_shipment_with_inpost_props(mock_call):
     mock_call.return_value = _mock_response({"commandId": "cmd-789"})
 
@@ -166,7 +157,7 @@ def test_create_shipment_with_inpost_props(mock_call):
     assert body["input"]["additionalProperties"] == {"inpost#sendingMethod": "parcel_locker"}
 
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_create_shipment_with_cash_on_delivery(mock_call):
     mock_call.return_value = _mock_response({"commandId": "cmd-cod"})
 
@@ -199,7 +190,7 @@ def test_calculate_cod_amount_includes_delivery_price():
 
 # --------------- get_create_command_status ---------------
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_create_command_status(mock_call):
     mock_call.return_value = _mock_response({
         "commandId": "cmd-123",
@@ -262,7 +253,7 @@ def test_wait_for_shipment_creation_timeout(mock_status, mock_time):
 
 # --------------- get_shipment_details ---------------
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_shipment_details(mock_call):
     mock_call.return_value = _mock_response({
         "id": "ship-123",
@@ -278,7 +269,7 @@ def test_get_shipment_details(mock_call):
 
 # --------------- get_shipment_label ---------------
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_shipment_label_pdf(mock_call):
     pdf_bytes = b"%PDF-1.4 test label data"
     mock_call.return_value = _mock_response(content=pdf_bytes)
@@ -291,11 +282,10 @@ def test_get_shipment_label_pdf(mock_call):
     assert body["shipmentIds"] == ["ship-123"]
     assert body["pageSize"] == "A4"
     assert body["cutLine"] is True
-    # Sprawdz ze uzywa accept_octet
-    assert mock_call.call_args.kwargs.get("accept_octet") is True
+    assert mock_call.call_args.kwargs["accept"] == "application/octet-stream"
 
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_get_shipment_label_multiple(mock_call):
     """Mozna pobrac etykiety dla wielu przesylek naraz."""
     pdf_bytes = b"%PDF multi"
@@ -310,7 +300,7 @@ def test_get_shipment_label_multiple(mock_call):
 
 # --------------- cancel_shipment ---------------
 
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
+@patch("magazyn.allegro_api.shipment_management.allegro_request")
 def test_cancel_shipment(mock_call):
     mock_call.return_value = _mock_response({
         "commandId": "cmd-cancel-1",
@@ -323,40 +313,3 @@ def test_cancel_shipment(mock_call):
     body = mock_call.call_args.kwargs["json"]
     assert body["input"]["shipmentId"] == "ship-1"
     assert "commandId" in body
-
-
-# --------------- get_cancel_command_status ---------------
-
-@patch("magazyn.allegro_api.shipment_management._call_with_refresh")
-def test_get_cancel_command_status(mock_call):
-    mock_call.return_value = _mock_response({
-        "commandId": "cmd-cancel-1",
-        "status": "SUCCESS",
-        "errors": [],
-    })
-
-    result = get_cancel_command_status("cmd-cancel-1")
-    assert result["status"] == "SUCCESS"
-
-
-# --------------- _call_with_refresh ---------------
-
-@patch("magazyn.allegro_api.shipment_management._refresh_allegro_token")
-@patch("magazyn.allegro_api.shipment_management._get_allegro_token")
-@patch("magazyn.allegro_api.shipment_management._request_with_retry")
-def test_call_with_refresh_401(mock_retry, mock_token, mock_refresh):
-    from magazyn.allegro_api.shipment_management import _call_with_refresh
-
-    mock_token.return_value = ("old-token", "refresh-token")
-    mock_refresh.return_value = "new-token"
-
-    ok_response = MagicMock()
-    ok_response.json.return_value = {"ok": True}
-    mock_retry.side_effect = [_mock_error_response(401), ok_response]
-
-    result = _call_with_refresh(
-        MagicMock(), "https://test.url", "test-endpoint",
-    )
-
-    assert result.json() == {"ok": True}
-    mock_refresh.assert_called_once_with("refresh-token")

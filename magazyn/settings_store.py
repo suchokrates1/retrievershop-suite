@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections import OrderedDict
 from pathlib import Path
 from threading import RLock
@@ -24,6 +25,9 @@ class SettingsPersistenceError(RuntimeError):
 
 SCHEMA = APP_SETTINGS_SCHEMA
 
+# Zmiana z innego workera jest widoczna najpozniej po tylu sekundach.
+CHECK_INTERVAL_SECONDS = 3.0
+
 def _default_db_path() -> Path:
     return Path(os.path.join(os.path.dirname(__file__), "database.db"))
 
@@ -37,7 +41,8 @@ class SettingsStore:
         self._namespace: Optional[SimpleNamespace] = None
         self._db_path: Path = _default_db_path()
         self._loaded = False
-        self._db_last_updated_at: Optional[str] = None
+        self._db_version: Optional[str] = None
+        self._checked_at = float("-inf")
         self._db_gateway = SettingsDatabaseGateway(
             logger=LOGGER,
             engine_factory=create_engine,
@@ -52,12 +57,6 @@ class SettingsStore:
             return _default_db_path()
         return Path(db_path)
 
-    def _get_runtime_engine(self):
-        return self._db_gateway.get_runtime_engine()
-
-    def _engine_matches_db_path(self, eng, db_path: Optional[Path]) -> bool:
-        return self._db_gateway.engine_matches_db_path(eng, db_path)
-
     def _ensure_loaded(self) -> None:
         if self._loaded:
             return
@@ -65,54 +64,35 @@ class SettingsStore:
             if self._loaded:
                 return
 
-            env_values = settings_io.load_settings(
-                include_hidden=True,
-                example_path=settings_io.EXAMPLE_PATH,
-                env_path=settings_io.ENV_PATH,
-            )
-            db_path = self._resolve_db_path(env_values)
-            db_result = self._load_from_db(db_path)
-            if db_result is None:
-                db_values = None
-                db_updated_at = None
-            else:
-                db_values, db_updated_at = db_result
-
-            values = OrderedDict(env_values)
-            if db_values:
-                values.update(db_values)
-
-            self._db_path = db_path
-            self._values = OrderedDict(
-                (key, "" if value is None else str(value)) for key, value in values.items()
-            )
-            self._namespace = self._build_namespace(self._values)
-            self._apply_environment(self._values, replace_all=True)
+            self._read_all()
             self._loaded = True
-            self._db_last_updated_at = db_updated_at
 
-    def _load_via_engine(self, eng):
-        return self._db_gateway.load_via_engine(eng)
+    def _read_all(self) -> None:
+        """Zloz wartosci od nowa: pliki .env, a na nich baza. Wymaga blokady."""
+        env_values = settings_io.load_settings(
+            include_hidden=True,
+            example_path=settings_io.EXAMPLE_PATH,
+            env_path=settings_io.ENV_PATH,
+        )
+        db_path = self._resolve_db_path(env_values)
+        # Wersja przed wartosciami: zmiana pomiedzy nimi wywola jeszcze jeden
+        # odczyt, zamiast zostac przeoczona.
+        version = self._db_gateway.fetch_version(db_path)
+        stored = self._db_gateway.load(db_path)
+        self._checked_at = time.monotonic()
+        if stored is None and self._loaded:
+            return  # baza chwilowo niedostepna, zostaja ostatnie wartosci
 
-    def _load_from_db(
-        self, db_path: Path
-    ) -> Optional[tuple["OrderedDict[str, str]", Optional[str]]]:
-        return self._db_gateway.load_from_db(db_path)
-
-    def _fetch_last_updated_at(self, db_path: Optional[Path] = None) -> Optional[str]:
-        return self._db_gateway.fetch_last_updated_at(db_path or self._db_path)
-
-    def _persist_many(self, values: Mapping[str, str], db_path: Optional[Path] = None) -> bool:
-        latest = self._db_gateway.persist_many(values)
-        if latest is not None:
-            self._db_last_updated_at = latest
-        return True
-
-    def _delete_keys(self, keys: Iterable[str], db_path: Optional[Path] = None) -> bool:
-        latest = self._db_gateway.delete_keys(keys)
-        if latest is not None:
-            self._db_last_updated_at = latest
-        return True
+        values = OrderedDict(env_values)
+        values.update(stored or {})
+        previous = self._values
+        self._db_path = db_path
+        self._values = OrderedDict(
+            (key, "" if value is None else str(value)) for key, value in values.items()
+        )
+        self._namespace = self._build_namespace(self._values)
+        self._apply_environment(self._values, previous.keys() - self._values.keys())
+        self._db_version = version
 
     def _build_namespace(self, values: Mapping[str, str]) -> SimpleNamespace:
         processed_values = {}
@@ -156,22 +136,12 @@ class SettingsStore:
 
         return SimpleNamespace(**processed_values)
 
-    def _apply_environment(
-        self,
-        values: Mapping[str, str],
-        removed: Iterable[str] = (),
-        *,
-        replace_all: bool = False,
-    ) -> None:
+    @staticmethod
+    def _apply_environment(values: Mapping[str, str], removed: Iterable[str] = ()) -> None:
         for key in removed:
             os.environ.pop(key, None)
-
-        target = values if not replace_all else self._values
-        for key, value in target.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = str(value)
+        for key, value in values.items():
+            os.environ[key] = value
 
     # ------------------------------------------------------------------
     # Public API
@@ -193,9 +163,6 @@ class SettingsStore:
     ) -> "OrderedDict[str, str]":
         self._ensure_loaded()
         self._refresh_if_stale()
-        # _refresh_if_stale() may trigger reload() which resets the loaded flag.
-        # Ensure the values are available before reading from the cached mapping.
-        self._ensure_loaded()
         ordered = settings_io.load_settings(
             include_hidden=include_hidden,
             logger=logger,
@@ -220,6 +187,9 @@ class SettingsStore:
 
     def update(self, values: Mapping[str, str]) -> None:
         self._ensure_loaded()
+        # Porownanie ze stara kopia pominieloby zapis, ktory cofa zmiane z innego workera.
+        self.refresh()
+        self._refresh_if_stale()
         with self._lock:
             previous_values = OrderedDict(self._values)
             changed: OrderedDict[str, str] = OrderedDict()
@@ -241,10 +211,7 @@ class SettingsStore:
                 return
 
             try:
-                if changed:
-                    self._persist_many(changed)
-                if removed:
-                    self._delete_keys(removed)
+                self._db_gateway.save(self._db_path, changed, removed)
             except SettingsPersistenceError:
                 self._values = previous_values
                 self._namespace = self._build_namespace(self._values)
@@ -252,7 +219,8 @@ class SettingsStore:
 
             self._apply_environment(changed, removed)
             self._namespace = self._build_namespace(self._values)
-
+            # Nastepny odczyt sprawdzi baze, bo obok mogl zapisywac inny worker.
+            self._checked_at = float("-inf")
 
     def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
         """Return a configuration value from the persistent store.
@@ -274,26 +242,20 @@ class SettingsStore:
         return default
 
     def _refresh_if_stale(self) -> None:
-        if not self._loaded or not self._db_path:
-            return
-        latest = self._fetch_last_updated_at()
-        if latest is None:
+        if time.monotonic() - self._checked_at < CHECK_INTERVAL_SECONDS:
             return
         with self._lock:
-            if not self._loaded:
+            if time.monotonic() - self._checked_at < CHECK_INTERVAL_SECONDS:
                 return
-            current = self._db_last_updated_at
-        if current is not None and latest <= current:
-            return
+            version = self._db_gateway.fetch_version(self._db_path)
+            if version is None or version == self._db_version:
+                self._checked_at = time.monotonic()
+                return
+            self._read_all()
 
-        db_result = self._load_from_db(self._db_path)
-        if db_result is not None:
-            db_values, db_updated_at = db_result
-            if db_values:
-                with self._lock:
-                    self._values.update(db_values)
-                    self._namespace = self._build_namespace(self._values)
-                    self._db_last_updated_at = db_updated_at
+    def refresh(self) -> None:
+        """Sprawdz baze teraz, bez czekania na koniec ``CHECK_INTERVAL_SECONDS``."""
+        self._checked_at = float("-inf")
 
     def reload(self) -> None:
         """Force reload settings from environment and database."""

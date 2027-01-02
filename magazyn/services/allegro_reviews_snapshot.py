@@ -8,9 +8,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-import requests
-
-from ..allegro_api.core import ALLEGRO_USER_AGENT
+from ..allegro_api.client import allegro_request
 from ..settings_store import settings_store
 
 logger = logging.getLogger(__name__)
@@ -20,14 +18,6 @@ SYNC_MAX_AGE_SECONDS = 6 * 3600
 DEFAULT_LIMIT = 12
 MAX_FETCH_PAGES = 12
 PAGE_SIZE = 100
-
-
-def _headers(token: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "User-Agent": ALLEGRO_USER_AGENT,
-    }
 
 
 def _mask_login(login: str) -> str:
@@ -64,29 +54,20 @@ def _comment_text(raw: Any) -> str:
 
 
 def fetch_reviews_with_comments(
-    access_token: str | None = None,
     *,
     limit: int = DEFAULT_LIMIT,
 ) -> list[dict[str, Any]]:
     """Pobierz polecane oceny z niepustym komentarzem (najnowsze pierwsze)."""
-    token = access_token or settings_store.get("ALLEGRO_ACCESS_TOKEN")
-    if not token:
-        raise RuntimeError("missing ALLEGRO_ACCESS_TOKEN")
-
-    headers = _headers(token)
     out: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
     offset = 0
 
     for _ in range(MAX_FETCH_PAGES):
-        resp = requests.get(
-            "https://api.allegro.pl/sale/user-ratings",
-            headers=headers,
+        ratings = allegro_request(
+            "GET", "/sale/user-ratings",
+            endpoint="user-ratings",
             params={"recommended": "true", "limit": PAGE_SIZE, "offset": offset},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        ratings = resp.json().get("ratings") or []
+        ).json().get("ratings") or []
         if not ratings:
             break
 

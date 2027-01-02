@@ -14,20 +14,10 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-import requests
-
-from .core import (
-    API_BASE_URL,
-    _request_with_retry,
-)
-from .tokens import get_allegro_token, refresh_allegro_token
+from .client import allegro_request
 from ..status_config import ALLEGRO_ORDER_STATUS_MAP, ALLEGRO_FULFILLMENT_MAP
 
 logger = logging.getLogger(__name__)
-
-
-_get_allegro_token = get_allegro_token
-_refresh_allegro_token = refresh_allegro_token
 
 
 def fetch_allegro_orders(
@@ -70,9 +60,6 @@ def fetch_allegro_orders(
     dict
         Odpowiedz JSON z kluczami: checkoutForms, count, totalCount.
     """
-    token, refresh = _get_allegro_token()
-    url = f"{API_BASE_URL}/order/checkout-forms"
-
     params = {
         "limit": min(max(limit, 1), 100),
         "offset": offset,
@@ -94,31 +81,9 @@ def fetch_allegro_orders(
     if updated_before:
         params["updatedAt.lte"] = updated_before
 
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-
-    refreshed = False
-    while True:
-        try:
-            response = _request_with_retry(
-                requests.get,
-                url,
-                endpoint="checkout-forms",
-                headers=headers,
-                params=params,
-            )
-            return response.json()
-        except Exception as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            if status_code in (401, 403) and not refreshed and refresh:
-                refreshed = True
-                logger.info("Token Allegro wygasl, odswiezam...")
-                token = _refresh_allegro_token(refresh)
-                headers["Authorization"] = f"Bearer {token}"
-                continue
-            raise
+    return allegro_request(
+        "GET", "/order/checkout-forms", endpoint="checkout-forms", params=params
+    ).json()
 
 
 def fetch_allegro_order_detail(order_id: str) -> dict:
@@ -137,33 +102,11 @@ def fetch_allegro_order_detail(order_id: str) -> dict:
     dict
         Pelne dane zamowienia.
     """
-    token, refresh = _get_allegro_token()
-    url = f"{API_BASE_URL}/order/checkout-forms/{order_id}"
-
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-
-    refreshed = False
-    while True:
-        try:
-            response = _request_with_retry(
-                requests.get,
-                url,
-                endpoint="checkout-form-detail",
-                headers=headers,
-                expected_statuses={404},
-            )
-            return response.json()
-        except Exception as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            if status_code in (401, 403) and not refreshed and refresh:
-                refreshed = True
-                token = _refresh_allegro_token(refresh)
-                headers["Authorization"] = f"Bearer {token}"
-                continue
-            raise
+    return allegro_request(
+        "GET", f"/order/checkout-forms/{order_id}",
+        endpoint="checkout-form-detail",
+        expected_statuses={404},
+    ).json()
 
 
 def fetch_all_allegro_orders(

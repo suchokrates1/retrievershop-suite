@@ -1,9 +1,8 @@
 """
 Załączniki Allegro API - Centrum Wiadomości i Issues API.
 """
-import requests
 
-from .core import API_BASE_URL, _request_with_retry
+from .client import JSON_BETA, allegro_request
 
 
 # ============================================================================
@@ -21,13 +20,12 @@ def download_attachment(access_token: str, attachment_id: str) -> bytes:
     Returns:
         bytes: Zawartość pliku
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "*/*",
-    }
-    url = f"{API_BASE_URL}/messaging/message-attachments/{attachment_id}"
-    response = _request_with_retry(
-        requests.get, url, endpoint="download_attachment", headers=headers
+    url = f"/messaging/message-attachments/{attachment_id}"
+    response = allegro_request(
+        "GET", url,
+        endpoint="download_attachment",
+        token=access_token,
+        accept="*/*",
     )
     return response.content
 
@@ -48,22 +46,17 @@ def create_attachment_declaration(
     Returns:
         dict: Odpowiedź z ID załącznika {"id": "..."}
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "Content-Type": "application/vnd.allegro.public.v1+json",
-    }
     payload = {
         "filename": filename,
         "size": size,
     }
-    url = f"{API_BASE_URL}/messaging/message-attachments"
-    response = _request_with_retry(
-        requests.post, 
-        url, 
-        endpoint="create_attachment_declaration", 
-        headers=headers, 
-        json=payload
+    url = "/messaging/message-attachments"
+    response = allegro_request(
+        "POST", url,
+        endpoint="create_attachment_declaration",
+        repeatable=True,
+        token=access_token,
+        json=payload,
     )
     return response.json()
 
@@ -94,18 +87,13 @@ def upload_attachment(
         - image/jpeg
         - application/pdf
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "Content-Type": content_type,
-    }
-    url = f"{API_BASE_URL}/messaging/message-attachments/{attachment_id}"
-    response = _request_with_retry(
-        requests.put, 
-        url, 
-        endpoint="upload_attachment", 
-        headers=headers, 
-        data=file_content
+    url = f"/messaging/message-attachments/{attachment_id}"
+    response = allegro_request(
+        "PUT", url,
+        endpoint="upload_attachment",
+        token=access_token,
+        content_type=content_type,
+        data=file_content,
     )
     return response.json()
 
@@ -154,12 +142,12 @@ def download_issue_attachment(access_token: str, attachment_id: str) -> bytes:
     Returns:
         bytes: Zawartość pliku
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-    }
-    url = f"{API_BASE_URL}/sale/issues/attachments/{attachment_id}"
-    response = _request_with_retry(
-        requests.get, url, endpoint="download_issue_attachment", headers=headers
+    url = f"/sale/issues/attachments/{attachment_id}"
+    response = allegro_request(
+        "GET", url,
+        endpoint="download_issue_attachment",
+        token=access_token,
+        accept="*/*",
     )
     return response.content
 
@@ -182,22 +170,18 @@ def create_issue_attachment_declaration(
     Returns:
         dict: Odpowiedź z ID załącznika {"id": "..."}
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-        "Content-Type": "application/vnd.allegro.beta.v1+json",
-    }
     payload = {
         "fileName": filename,
         "size": size,
     }
-    url = f"{API_BASE_URL}/sale/issues/attachments"
-    response = _request_with_retry(
-        requests.post, 
-        url, 
-        endpoint="create_issue_attachment_declaration", 
-        headers=headers, 
-        json=payload
+    url = "/sale/issues/attachments"
+    response = allegro_request(
+        "POST", url,
+        endpoint="create_issue_attachment_declaration",
+        repeatable=True,
+        token=access_token,
+        accept=JSON_BETA,
+        json=payload,
     )
     return response.json()
 
@@ -230,18 +214,14 @@ def upload_issue_attachment(
         - image/jpeg
         - application/pdf
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-        "Content-Type": content_type,
-    }
-    url = f"{API_BASE_URL}/sale/issues/attachments/{attachment_id}"
-    _request_with_retry(
-        requests.put, 
-        url, 
-        endpoint="upload_issue_attachment", 
-        headers=headers, 
-        data=file_content
+    url = f"/sale/issues/attachments/{attachment_id}"
+    allegro_request(
+        "PUT", url,
+        endpoint="upload_issue_attachment",
+        token=access_token,
+        accept=JSON_BETA,
+        content_type=content_type,
+        data=file_content,
     )
     return {}
 

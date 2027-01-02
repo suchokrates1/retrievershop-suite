@@ -6,6 +6,7 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..domain.carriers import CARRIER_ALLEGRO, carrier_from_name
 from .print_agent_config import calculate_cod_amount, is_cod_order
 
 MAX_PICKUP_STREET_LENGTH = 35
@@ -320,31 +321,9 @@ def shorten_product_name(full_name: str) -> str:
 
 def resolve_carrier_id(delivery_method: str) -> Optional[str]:
     """Mapuj nazwe metody dostawy na carrier_id Allegro."""
-    if not delivery_method:
-        return None
-
-    method_lower = delivery_method.lower()
-    carrier_map = {
-        "inpost": "INPOST",
-        "paczkomat": "INPOST",
-        "dhl": "DHL",
-        "dpd": "DPD",
-        "poczta": "POCZTA_POLSKA",
-        "pocztex": "POCZTA_POLSKA",
-        "ups": "UPS",
-        "gls": "GLS",
-        "fedex": "FEDEX",
-        "orlen": "ALLEGRO",
-        "allegro one": "ALLEGRO",
-        "allegro kurier": "ALLEGRO",
-        "allegro automat": "ALLEGRO",
-    }
-
-    for key, carrier_id in carrier_map.items():
-        if key in method_lower:
-            return carrier_id
-
-    return "OTHER"
+    carrier_id = carrier_from_name(delivery_method)
+    # Przesylki Orlen z "Wysylam z Allegro" dostaja numer sledzenia od Allegro.
+    return CARRIER_ALLEGRO if carrier_id == "ORLEN_PACZKA" else carrier_id
 
 
 def build_sender(settings_store: Any) -> Dict[str, str]:

@@ -1,6 +1,5 @@
 from decimal import Decimal
 import os
-from types import SimpleNamespace
 import json
 import threading
 import time
@@ -16,7 +15,8 @@ from magazyn.models.allegro import AllegroOffer, AllegroPriceHistory
 from magazyn.models.products import Product, ProductSize
 from magazyn.allegro_token_refresher import AllegroTokenRefresher
 from magazyn.env_tokens import update_allegro_tokens
-from magazyn.allegro_api import AUTH_URL, refresh_token as api_refresh_token
+from magazyn.allegro_api import AUTH_URL, auth
+from magazyn.allegro_api.auth import refresh_token as api_refresh_token
 from magazyn.metrics import (
     ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL,
     ALLEGRO_TOKEN_REFRESH_RETRIES_TOTAL,
@@ -178,10 +178,10 @@ def test_allegro_oauth_callback_handles_allegro_error(client, login, monkeypatch
 
     assert any("HTTP status 400" in message for _, message in flashes)
 
-    assert settings_store.get("ALLEGRO_ACCESS_TOKEN") is None
-    assert settings_store.get("ALLEGRO_REFRESH_TOKEN") is None
-    assert settings_store.get("ALLEGRO_TOKEN_EXPIRES_IN") is None
-    assert settings_store.get("ALLEGRO_TOKEN_METADATA") is None
+    assert not settings_store.get("ALLEGRO_ACCESS_TOKEN")
+    assert not settings_store.get("ALLEGRO_REFRESH_TOKEN")
+    assert not settings_store.get("ALLEGRO_TOKEN_EXPIRES_IN")
+    assert not settings_store.get("ALLEGRO_TOKEN_METADATA")
 
     _set_tokens()
 
@@ -719,97 +719,85 @@ def test_sync_offers_distinguishes_front_line_variants(monkeypatch, app_mod):
         assert offer.product_size_id == product_size_id
 
 
+class _Response:
+    headers = {}
+
+    def __init__(self, status_code, data=None):
+        self.status_code = status_code
+        self._data = data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise HTTPError(response=self)
+
+    def json(self):
+        return self._data
+
+
 def test_refresh_on_unauthorized_fetch(client, login, monkeypatch):
     _set_tokens("expired-token", "refresh-token")
+    offer = {
+        "id": "O2",
+        "name": "Prod2 zielony M",
+        "sellingMode": {"price": {"amount": "20.00"}},
+    }
+    bearers = []
 
-    attempts = {"count": 0}
+    def fake_get(url, *, headers, **kwargs):
+        bearers.append(headers["Authorization"])
+        if headers["Authorization"] == "Bearer expired-token":
+            return _Response(401)
+        return _Response(200, {"offers": [offer], "totalCount": 1})
 
-    def fake_fetch_offers(token, offset=0, limit=100):
-        attempts["count"] += 1
-        assert offset == 0
-        if attempts["count"] == 1:
-            class DummyResponse:
-                status_code = 401
-
-            raise HTTPError(response=DummyResponse())
-        assert token == "new-access"
-        assert limit == 100
-        return {
-            "items": {
-                "offers": [
-                    {
-                        "id": "O2",
-                        "name": "Prod2 zielony M",
-                        "ean": "654321",
-                        "sellingMode": {"price": {"amount": "20.00"}},
-                    }
-                ]
-            },
-            "links": {},
-        }
-
-    refresh_calls = {"count": 0}
+    used = []
 
     def fake_refresh(token):
-        refresh_calls["count"] += 1
-        assert token == "refresh-token"
-        return {
-            "access_token": "new-access",
-            "refresh_token": "new-refresh",
-            "expires_in": 3600,
-        }
+        used.append(token)
+        return {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
 
-    monkeypatch.setattr(sync_mod.allegro_api, "fetch_offers", fake_fetch_offers)
-    monkeypatch.setattr(sync_mod.allegro_api, "refresh_token", fake_refresh)
-    persisted = []
-
-    original_update = sync_mod.update_allegro_tokens
-
-    def capture_tokens(
-        access_token=None, refresh_token=None, expires_in=None, metadata=None
-    ):
-        persisted.append(
-            {
-                "access_token": access_token,
-                "refresh_token": refresh_token,
-                "expires_in": expires_in,
-            }
-        )
-        original_update(access_token, refresh_token, expires_in, metadata)
-
-    monkeypatch.setattr("magazyn.allegro_sync.update_allegro_tokens", capture_tokens)
+    monkeypatch.setattr("requests.get", fake_get)
+    monkeypatch.setattr(auth, "refresh_token", fake_refresh)
 
     with get_session() as session:
         product = Product(name="Prod2", color="Zielony")
-        ps = ProductSize(product=product, size="M")
-        session.add(product)
-        session.add(ps)
+        session.add_all([product, ProductSize(product=product, size="M")])
         session.flush()
         product_id = product.id
 
-    response = client.post("/allegro/refresh")
-    assert response.status_code == 302
+    assert client.post("/allegro/refresh").status_code == 302
 
-    assert attempts["count"] == 2
-    assert refresh_calls["count"] == 1
+    assert bearers == ["Bearer expired-token", "Bearer new-access"]
+    assert used == ["refresh-token"]
     assert settings_store.get("ALLEGRO_ACCESS_TOKEN") == "new-access"
     assert settings_store.get("ALLEGRO_REFRESH_TOKEN") == "new-refresh"
-    assert persisted == [
-        {
-            "access_token": "new-access",
-            "refresh_token": "new-refresh",
-            "expires_in": 3600,
-        }
-    ]
 
     with get_session() as session:
-        offers = session.query(AllegroOffer).all()
-        assert len(offers) == 1
-        offer = offers[0]
-        assert offer.offer_id == "O2"
-        assert offer.title == "Prod2 zielony M"
-        assert offer.price == Decimal("20.00")
-        assert offer.product_id == product_id
+        saved = session.query(AllegroOffer).one()
+        assert saved.offer_id == "O2"
+        assert saved.price == Decimal("20.00")
+        assert saved.product_id == product_id
+
+
+def test_niepelna_lista_nie_konczy_ofert(monkeypatch, app_mod):
+    """Pusta strona przed koncem listy nie znaczy, ze reszta ofert zniknela."""
+    _set_tokens("token")
+    with get_session() as session:
+        session.add(AllegroOffer(offer_id="STARA", title="x", price=1, publication_status="ACTIVE"))
+    pages = [
+        {"offers": [{"id": "N1", "name": "Nowa"}], "totalCount": 2},
+        {"offers": [], "totalCount": 2},
+        {"offers": [{"id": "N1", "name": "Nowa"}], "totalCount": 1},
+    ]
+    monkeypatch.setattr(sync_mod.allegro_api, "fetch_offers", lambda *a, **k: pages.pop(0))
+
+    def status():
+        with get_session() as session:
+            return session.query(AllegroOffer).filter_by(offer_id="STARA").one().publication_status
+
+    sync_mod.sync_offers()
+    assert status() == "ACTIVE"
+    sync_mod.sync_offers()
+    assert status() == "ENDED"
 
 
 def test_refresh_reports_counts_when_no_matches(client, login, monkeypatch):
@@ -913,7 +901,7 @@ def test_sync_offers_raises_when_initial_refresh_fails(monkeypatch):
 
         raise HTTPError(response=DummyResponse())
 
-    monkeypatch.setattr(sync_mod.allegro_api, "refresh_token", failing_refresh)
+    monkeypatch.setattr(auth, "refresh_token", failing_refresh)
 
     with pytest.raises(RuntimeError) as excinfo:
         sync_mod.sync_offers()
@@ -938,7 +926,7 @@ def test_refresh_raises_when_refresh_during_sync_fails(client, login, monkeypatc
         raise HTTPError(response=DummyResponse())
 
     monkeypatch.setattr(sync_mod.allegro_api, "fetch_offers", failing_fetch)
-    monkeypatch.setattr(sync_mod.allegro_api, "refresh_token", failing_refresh)
+    monkeypatch.setattr(auth, "refresh_token", failing_refresh)
 
     response = client.post("/allegro/refresh")
     assert response.status_code == 302
@@ -985,7 +973,7 @@ def test_sync_offers_aborts_when_settings_store_is_read_only(
     _set_tokens(refresh="refresh-token")
 
     monkeypatch.setattr(
-        sync_mod.allegro_api,
+        auth,
         "refresh_token",
         lambda refresh: {
             "access_token": "new-access-token",
@@ -1001,7 +989,7 @@ def test_sync_offers_aborts_when_settings_store_is_read_only(
     def failing_update(values):
         raise SettingsPersistenceError("read-only")
 
-    monkeypatch.setattr(sync_mod.settings_store, "update", failing_update)
+    monkeypatch.setattr(settings_store, "update", failing_update)
 
     metric = sync_mod.ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="settings_store")
     initial_value = metric._value.get()
@@ -1011,54 +999,37 @@ def test_sync_offers_aborts_when_settings_store_is_read_only(
 
     assert "settings store is read-only" in str(excinfo.value)
     assert metric._value.get() == initial_value + 1
-    assert os.environ.get("ALLEGRO_ACCESS_TOKEN") is None
+    assert not os.environ.get("ALLEGRO_ACCESS_TOKEN")
     assert os.environ.get("ALLEGRO_REFRESH_TOKEN") == "refresh-token"
 
     os.environ.pop("ALLEGRO_ACCESS_TOKEN", None)
     os.environ.pop("ALLEGRO_REFRESH_TOKEN", None)
 
 
-@pytest.mark.skip(reason="Test wymaga implementacji reload tokenow z DB przed refresh - do zrobienia w przyszlosci")
-def test_sync_offers_uses_tokens_from_external_process(
-    app_mod, monkeypatch, allegro_tokens
-):
+def test_sync_offers_uses_tokens_from_external_process(app_mod, monkeypatch, allegro_tokens):
+    """Inny worker odswiezyl token w trakcie: uzywamy jego tokenu, nie odswiezamy drugi raz."""
     allegro_tokens("expired-token", "refresh-token")
-    settings_store.reload()
-
     monkeypatch.setenv("DB_PATH", cfg.settings.DB_PATH)
-    external_store = SettingsStore()
-    assert external_store.get("ALLEGRO_ACCESS_TOKEN") == "expired-token"
+    other_worker = SettingsStore()
+    bearers = []
 
-    calls = {"fetch": 0}
-
-    def fake_fetch_offers(token, offset=0, limit=100):
-        calls["fetch"] += 1
-        if calls["fetch"] == 1:
-            assert token == "expired-token"
-            external_store.update(
-                {
-                    "ALLEGRO_ACCESS_TOKEN": "fresh-token",
-                    "ALLEGRO_REFRESH_TOKEN": "fresh-refresh",
-                }
+    def fake_get(url, *, headers, **kwargs):
+        bearers.append(headers["Authorization"])
+        if len(bearers) == 1:
+            other_worker.update(
+                {"ALLEGRO_ACCESS_TOKEN": "fresh-token", "ALLEGRO_REFRESH_TOKEN": "fresh-refresh"}
             )
-            error = HTTPError("401 Unauthorized")
-            error.response = SimpleNamespace(status_code=401)
-            raise error
-        assert token == "fresh-token"
-        return {"items": {"offers": []}, "links": {}}
+            return _Response(401)
+        return _Response(200, {"offers": [], "totalCount": 0})
 
-    def fail_refresh_token(refresh):
-        raise AssertionError("refresh_token should not be called")
+    def fail_refresh(token):
+        raise AssertionError("token odswiezyl juz inny worker")
 
-    monkeypatch.setattr(sync_mod.allegro_api, "fetch_offers", fake_fetch_offers)
-    monkeypatch.setattr(sync_mod.allegro_api, "refresh_token", fail_refresh_token)
+    monkeypatch.setattr("requests.get", fake_get)
+    monkeypatch.setattr(auth, "refresh_token", fail_refresh)
 
-    result = sync_mod.sync_offers()
-
-    assert result["fetched"] == 0
-    assert result["matched"] == 0
-    assert isinstance(result["trend_report"], list)
-    assert calls["fetch"] == 2
+    assert sync_mod.sync_offers()["fetched"] == 0
+    assert bearers == ["Bearer expired-token", "Bearer fresh-token"]
 
 
 def test_token_refresher_refreshes_tokens_automatically(app, monkeypatch):
@@ -1077,7 +1048,7 @@ def test_token_refresher_refreshes_tokens_automatically(app, monkeypatch):
             "scope": "sale:orders",
         }
 
-    monkeypatch.setattr("magazyn.allegro_api.refresh_token", fake_refresh)
+    monkeypatch.setattr("magazyn.allegro_api.auth.refresh_token", fake_refresh)
 
     success_metric = ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="success")
     success_start = success_metric._value.get()
@@ -1134,7 +1105,7 @@ def test_token_refresher_retries_after_failure(app, monkeypatch):
             "expires_in": 900,
         }
 
-    monkeypatch.setattr("magazyn.allegro_api.refresh_token", flaky_refresh)
+    monkeypatch.setattr("magazyn.allegro_api.auth.refresh_token", flaky_refresh)
 
     error_metric = ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="error")
     success_metric = ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="success")

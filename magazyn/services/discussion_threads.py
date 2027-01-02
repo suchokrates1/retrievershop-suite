@@ -137,7 +137,7 @@ def _remote_threads(token: str, log: logging.Logger) -> tuple[list[dict], str | 
     try:
         return _fetch_remote_threads(token, log), None
     except HTTPError as exc:
-        return _handle_remote_http_error(exc, log)
+        return [], _remote_http_error(exc, log)
     except RequestException:
         log.exception("Błąd sieci podczas pobierania wątków")
         return [], "Nie udało się połączyć z Allegro."
@@ -162,30 +162,12 @@ def _fetch_remote_threads(token: str, log: logging.Logger) -> list[dict]:
     return threads
 
 
-def _handle_remote_http_error(exc: HTTPError, log: logging.Logger) -> tuple[list[dict], str | None]:
-    status_code = getattr(getattr(exc, "response", None), "status_code", 0)
+def _remote_http_error(exc: HTTPError, log: logging.Logger) -> str:
+    status_code = getattr(exc.response, "status_code", 0)
     if status_code == 401:
-        refresh_token = getattr(settings, "ALLEGRO_REFRESH_TOKEN", None)
-        if refresh_token:
-            try:
-                from ..env_tokens import update_allegro_tokens
-
-                log.info("Próba odświeżenia tokena Allegro...")
-                new_tokens = allegro_api.refresh_token(refresh_token)
-                update_allegro_tokens(
-                    access_token=new_tokens.get("access_token"),
-                    refresh_token=new_tokens.get("refresh_token"),
-                    expires_in=new_tokens.get("expires_in"),
-                )
-                log.info("Token Allegro odświeżony i zapisany pomyślnie")
-                return _fetch_remote_threads(new_tokens.get("access_token"), log), None
-            except Exception as refresh_exc:
-                log.error("Nie udało się odświeżyć tokena: %s", refresh_exc)
-                return [], "Token Allegro wygasł i nie udało się go odświeżyć. Przejdź do ustawień i autoryzuj ponownie."
-        return [], "Token Allegro wygasł. Odśwież autoryzację w ustawieniach."
-
+        return "Token Allegro wygasł i nie udało się go odświeżyć. Przejdź do ustawień i autoryzuj ponownie."
     log.exception("Błąd pobierania wątków z Allegro")
-    return [], f"Błąd API Allegro: {status_code}"
+    return f"Błąd API Allegro: {status_code}"
 
 
 def _login_to_customer_name(log: logging.Logger) -> dict[str, str]:

@@ -2,7 +2,6 @@
 from unittest.mock import patch, MagicMock
 
 import pytest
-from requests.exceptions import HTTPError
 
 from magazyn.allegro_api.invoices import upload_invoice_to_allegro
 
@@ -17,20 +16,8 @@ def _mock_response(data=None, status_code=200):
     return resp
 
 
-def _mock_error_response(status_code=401):
-    """Tworzy mock blednej odpowiedzi HTTP."""
-    resp = MagicMock()
-    resp.status_code = status_code
-    resp.headers = {}
-    resp.json.return_value = {"errors": [{"code": "UNAUTHORIZED"}]}
-    error = HTTPError(response=resp)
-    resp.raise_for_status.side_effect = error
-    return resp
-
-
-@patch("magazyn.allegro_api.invoices._get_allegro_token", return_value=("token123", "refresh123"))
-@patch("magazyn.allegro_api.invoices._request_with_retry")
-def test_upload_invoice_success(mock_request, mock_token):
+@patch("magazyn.allegro_api.invoices.allegro_request")
+def test_upload_invoice_success(mock_request):
     """Pelny flow: create metadata + upload PDF."""
     # Krok 1: POST - metadata
     create_resp = _mock_response({"id": "inv-uuid-001"})
@@ -59,9 +46,8 @@ def test_upload_invoice_success(mock_request, mock_token):
     assert call2[1]["data"] == b"%PDF-1.4 test data"
 
 
-@patch("magazyn.allegro_api.invoices._get_allegro_token", return_value=("token123", "refresh123"))
-@patch("magazyn.allegro_api.invoices._request_with_retry")
-def test_upload_invoice_custom_filename(mock_request, mock_token):
+@patch("magazyn.allegro_api.invoices.allegro_request")
+def test_upload_invoice_custom_filename(mock_request):
     """Upload z wlasna nazwa pliku."""
     mock_request.side_effect = [
         _mock_response({"id": "inv-002"}),
@@ -80,28 +66,6 @@ def test_upload_invoice_custom_filename(mock_request, mock_token):
     assert call1[1]["json"]["file"]["name"] == "mojafaktura.pdf"
 
 
-@patch("magazyn.allegro_api.invoices._get_allegro_token", return_value=("token123", "refresh123"))
-@patch("magazyn.allegro_api.invoices._refresh_allegro_token", return_value="new_token")
-@patch("magazyn.allegro_api.invoices._request_with_retry")
-def test_upload_invoice_token_refresh(mock_request, mock_refresh, mock_token):
-    """Odswiezenie tokenu przy 401 na create metadata."""
-    error_resp = _mock_error_response(401)
-    mock_request.side_effect = [
-        HTTPError(response=error_resp),  # 1st call fails
-        _mock_response({"id": "inv-003"}),  # retry succeeds
-        _mock_response(),  # upload succeeds
-    ]
-
-    result = upload_invoice_to_allegro(
-        checkout_form_id="cf-uuid-789",
-        invoice_number="FV/2025/06/003",
-        pdf_data=b"%PDF test",
-    )
-
-    assert result["invoice_id"] == "inv-003"
-    mock_refresh.assert_called_once_with("refresh123")
-
-
 def test_upload_invoice_empty_pdf():
     """Blad przy pustym PDF."""
     with pytest.raises(ValueError, match="Pusty"):
@@ -112,9 +76,8 @@ def test_upload_invoice_empty_pdf():
         )
 
 
-@patch("magazyn.allegro_api.invoices._get_allegro_token", return_value=("token123", "refresh123"))
-@patch("magazyn.allegro_api.invoices._request_with_retry")
-def test_upload_invoice_no_id_in_response(mock_request, mock_token):
+@patch("magazyn.allegro_api.invoices.allegro_request")
+def test_upload_invoice_no_id_in_response(mock_request):
     """Blad gdy Allegro nie zwroci invoice ID."""
     mock_request.return_value = _mock_response({})
 
@@ -126,9 +89,8 @@ def test_upload_invoice_no_id_in_response(mock_request, mock_token):
         )
 
 
-@patch("magazyn.allegro_api.invoices._get_allegro_token", return_value=("token123", "refresh123"))
-@patch("magazyn.allegro_api.invoices._request_with_retry")
-def test_upload_invoice_generates_filename(mock_request, mock_token):
+@patch("magazyn.allegro_api.invoices.allegro_request")
+def test_upload_invoice_generates_filename(mock_request):
     """Automatyczne generowanie nazwy pliku z numeru faktury."""
     mock_request.side_effect = [
         _mock_response({"id": "inv-004"}),

@@ -9,8 +9,9 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Optional
 
+import requests
 from requests import Response
-from requests.exceptions import HTTPError, RequestException
+from requests.exceptions import ConnectTimeout, HTTPError, RequestException
 
 from ..metrics import (
     ALLEGRO_API_ERRORS_TOTAL,
@@ -31,14 +32,6 @@ MAX_BACKOFF_SECONDS = 30
 ALLEGRO_USER_AGENT = "CenyIAukcje/1.0.0 (+https://magazyn.retrievershop.pl/cenyiaukcjeinfo)"
 
 logger = logging.getLogger(__name__)
-
-
-def _safe_int(value) -> Optional[int]:
-    """Bezpieczna konwersja na int."""
-    try:
-        return int(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_retry_after(value: Optional[str]) -> float:
@@ -129,11 +122,26 @@ def _respect_rate_limits(response: Response, endpoint: str) -> None:
         _sleep_for_limit(delay, endpoint)
 
 
-def _request_with_retry(method, url: str, *, endpoint: str, **kwargs) -> Response:
-    """Wykonaj żądanie HTTP z retry logic i rate limiting."""
+def _request_with_retry(
+    method: str,
+    url: str,
+    *,
+    endpoint: str,
+    repeatable: Optional[bool] = None,
+    **kwargs,
+) -> Response:
+    """Wykonaj żądanie HTTP z ponawianiem i limitami.
+
+    Po urwanym połączeniu lub błędzie 5xx nie wiadomo, czy Allegro wykonało
+    żądanie. POST powtarzamy więc tylko, gdy wywołujący podał ``repeatable=True``
+    (ma ``commandId`` albo niczego nie tworzy). Inaczej klient dostałby wiadomość
+    dwa razy.
+    """
+    method_name = method.upper()
+    if repeatable is None:
+        repeatable = method_name != "POST"
     attempt = 0
     backoff = 1.0
-    method_name = getattr(method, "__name__", str(method)).upper()
     expected_statuses = set(kwargs.pop("expected_statuses", ()) or ())
     # Wstrzyknij User-Agent do kazdego requestu do API Allegro
     headers = kwargs.get("headers") or {}
@@ -143,10 +151,11 @@ def _request_with_retry(method, url: str, *, endpoint: str, **kwargs) -> Respons
         attempt += 1
         kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
         try:
-            response = method(url, **kwargs)
+            response = getattr(requests, method_name.lower())(url, **kwargs)
         except RequestException as exc:
             ALLEGRO_API_ERRORS_TOTAL.labels(endpoint=endpoint, status="exception").inc()
-            if attempt >= MAX_RETRY_ATTEMPTS:
+            not_sent = isinstance(exc, ConnectTimeout)
+            if attempt >= MAX_RETRY_ATTEMPTS or not (repeatable or not_sent):
                 raise
             ALLEGRO_API_RETRIES_TOTAL.labels(endpoint=endpoint).inc()
             delay = min(backoff, MAX_BACKOFF_SECONDS)
@@ -168,7 +177,7 @@ def _request_with_retry(method, url: str, *, endpoint: str, **kwargs) -> Respons
             ALLEGRO_API_ERRORS_TOTAL.labels(
                 endpoint=endpoint, status=str(status_code)
             ).inc()
-            if attempt < MAX_RETRY_ATTEMPTS:
+            if attempt < MAX_RETRY_ATTEMPTS and (repeatable or status_code == 429):
                 ALLEGRO_API_RETRIES_TOTAL.labels(endpoint=endpoint).inc()
                 delay = _rate_limit_delay(response.headers)
                 if delay <= 0:
@@ -214,15 +223,6 @@ def _request_with_retry(method, url: str, *, endpoint: str, **kwargs) -> Respons
 
         _respect_rate_limits(response, endpoint)
         return response
-
-
-def _describe_token(token: Optional[str]) -> str:
-    """Opisz token (maskując środek)."""
-    if not token:
-        return "brak"
-    if len(token) <= 8:
-        return token
-    return f"{token[:4]}...{token[-4:]}"
 
 
 def _extract_allegro_error_details(response) -> dict:

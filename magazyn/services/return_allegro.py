@@ -6,9 +6,9 @@ import json
 import logging
 from typing import Dict, Optional
 
-import requests
-
+from ..allegro_api.client import JSON_BETA, allegro_request
 from ..db import get_session
+from ..domain.carriers import CARRIER_ALLEGRO, carrier_from_name
 from ..domain.returns import (
     RETURN_STATUS_CANCELLED,
     RETURN_STATUS_COMPLETED,
@@ -16,7 +16,6 @@ from ..domain.returns import (
     RETURN_STATUS_IN_TRANSIT,
     RETURN_STATUS_PENDING,
     map_allegro_return_status,
-    map_carrier_to_allegro,
 )
 from ..models.orders import Order
 from ..models.returns import Return
@@ -30,14 +29,12 @@ logger = logging.getLogger(__name__)
 # Ile najnowszych zwrotow pobieramy przy kazdej synchronizacji. Starsze i tak
 # sa juz w bazie, wiec nie ma sensu pobierac calej historii.
 _CUSTOMER_RETURNS_FETCH_LIMIT = 100
-_CUSTOMER_RETURNS_URL = "https://api.allegro.pl/order/customer-returns"
 # Reczna korekta pozycji (np. klient zglosil 2 sztuki, fizycznie wrocila 1).
 # Sync Allegro nie moze wtedy nadpisac items_json pelna lista z formularza.
 _ITEMS_LOCK_MARKER = "POZYCJE_ZABLOKOWANE"
 
 
 def _fetch_recent_customer_returns(
-    headers: dict,
     log: logging.Logger,
     *,
     limit: int = _CUSTOMER_RETURNS_FETCH_LIMIT,
@@ -49,24 +46,17 @@ def _fetch_recent_customer_returns(
     limit. Zeby dostac najnowsze, czytamy laczna liczbe zwrotow z pola `count`
     i pobieramy ostatnia strone (`offset = count - limit`).
     """
-    probe = requests.get(
-        _CUSTOMER_RETURNS_URL,
-        headers=headers,
-        params={"limit": 1, "offset": 0},
-        timeout=30,
-    )
-    probe.raise_for_status()
-    count = probe.json().get("count") or 0
+    def fetch(limit: int, offset: int) -> dict:
+        return allegro_request(
+            "GET", "/order/customer-returns",
+            endpoint="customer-returns",
+            accept=JSON_BETA,
+            params={"limit": limit, "offset": offset},
+        ).json()
 
+    count = fetch(1, 0).get("count") or 0
     offset = max(0, count - limit)
-    response = requests.get(
-        _CUSTOMER_RETURNS_URL,
-        headers=headers,
-        params={"limit": limit, "offset": offset},
-        timeout=30,
-    )
-    response.raise_for_status()
-    returns = response.json().get("customerReturns", [])
+    returns = fetch(limit, offset).get("customerReturns", [])
     log.debug(
         "Customer Returns: count=%s, pobrano %s najnowszych (offset=%s)",
         count,
@@ -78,7 +68,6 @@ def _fetch_recent_customer_returns(
 
 def check_allegro_customer_returns(*, log: Optional[logging.Logger] = None) -> Dict[str, int]:
     """Synchronizuj zwroty z Allegro Customer Returns API."""
-    from ..allegro_api.core import ALLEGRO_USER_AGENT
     from .order_status import add_order_status
 
     active_logger = log or logger
@@ -90,12 +79,7 @@ def check_allegro_customer_returns(*, log: Optional[logging.Logger] = None) -> D
             active_logger.warning("Brak tokenu Allegro - pomijam sprawdzanie Customer Returns")
             return stats
 
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/vnd.allegro.beta.v1+json",
-            "User-Agent": ALLEGRO_USER_AGENT,
-        }
-        customer_returns = _fetch_recent_customer_returns(headers, active_logger)
+        customer_returns = _fetch_recent_customer_returns(active_logger)
         active_logger.info("Znaleziono %s zwrotow w Allegro Customer Returns API", len(customer_returns))
 
         with get_session() as db:
@@ -288,8 +272,6 @@ def send_pending_return_notifications(*, log: Optional[logging.Logger] = None) -
 
 def track_return_parcel(return_id: int, *, log: Optional[logging.Logger] = None) -> Optional[str]:
     """Sledz paczke zwrotna przez Allegro API."""
-    from ..allegro_api.core import ALLEGRO_USER_AGENT
-
     active_logger = log or logger
 
     with get_session() as db:
@@ -308,33 +290,18 @@ def track_return_parcel(return_id: int, *, log: Optional[logging.Logger] = None)
             return None
 
         try:
-            carrier_id = map_carrier_to_allegro(return_record.return_carrier) or "INPOST"
-            headers = {
-                "Authorization": f"Bearer {access_token}",
-                "Accept": "application/vnd.allegro.public.v1+json",
-                "User-Agent": ALLEGRO_USER_AGENT,
-            }
-            response = requests.get(
-                f"https://api.allegro.pl/order/carriers/{carrier_id}/tracking",
-                headers=headers,
+            carrier_id = carrier_from_name(return_record.return_carrier, CARRIER_ALLEGRO) or "INPOST"
+            waybills = allegro_request(
+                "GET", f"/order/carriers/{carrier_id}/tracking",
+                endpoint="return-tracking",
                 params={"waybill": return_record.return_tracking_number},
-                timeout=30,
-            )
-
-            if response.status_code == 200:
-                waybills = response.json().get("waybills", [])
-                if waybills:
-                    statuses = waybills[0].get("trackingDetails", {}).get("statuses", [])
-                    if statuses:
-                        latest_status = statuses[-1].get("code")
-                        active_logger.debug("Zwrot #%s - status paczki: %s", return_id, latest_status)
-                        return latest_status
-            else:
-                active_logger.warning(
-                    "Blad Allegro tracking API: %s - %s",
-                    response.status_code,
-                    response.text[:200],
-                )
+            ).json().get("waybills", [])
+            if waybills:
+                statuses = waybills[0].get("trackingDetails", {}).get("statuses", [])
+                if statuses:
+                    latest_status = statuses[-1].get("code")
+                    active_logger.debug("Zwrot #%s - status paczki: %s", return_id, latest_status)
+                    return latest_status
         except Exception as exc:
             active_logger.error("Blad sledzenia paczki zwrotnej: %s", exc)
 

@@ -4,20 +4,15 @@ Wiadomości i dyskusje Allegro API.
 import logging
 from typing import Optional
 
-import requests
 
-from .core import API_BASE_URL, _request_with_retry
+from .client import JSON_BETA, allegro_request
 
 logger = logging.getLogger(__name__)
 
 
 def fetch_discussions(access_token: str) -> dict:
     """Pobierz wszystkie dyskusje z Allegro używając access tokenu."""
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-    }
-    url = f"{API_BASE_URL}/sale/issues"
+    url = "/sale/issues"
 
     all_issues = []
     offset = 0
@@ -25,11 +20,11 @@ def fetch_discussions(access_token: str) -> dict:
 
     while True:
         params = {"offset": offset, "limit": limit, "status": "DISPUTE_ONGOING"}
-        response = _request_with_retry(
-            requests.get,
-            url,
+        response = allegro_request(
+            "GET", url,
             endpoint="discussions",
-            headers=headers,
+            token=access_token,
+            accept=JSON_BETA,
             params=params,
         )
         data = response.json()
@@ -45,11 +40,7 @@ def fetch_discussions(access_token: str) -> dict:
 
 def fetch_message_threads(access_token: str) -> dict:
     """Pobierz wszystkie wątki wiadomości z Allegro."""
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-    url = f"{API_BASE_URL}/messaging/threads"
+    url = "/messaging/threads"
 
     all_threads = []
     offset = 0
@@ -57,11 +48,10 @@ def fetch_message_threads(access_token: str) -> dict:
 
     while True:
         params = {"offset": offset, "limit": limit}
-        response = _request_with_retry(
-            requests.get,
-            url,
+        response = allegro_request(
+            "GET", url,
             endpoint="message_threads",
-            headers=headers,
+            token=access_token,
             params=params,
         )
         data = response.json()
@@ -77,10 +67,6 @@ def fetch_message_threads(access_token: str) -> dict:
 
 def fetch_discussion_issues(access_token: str, limit: int = 100) -> dict:
     """Pobierz wszystkie sprawy dyskusji (reklamacje i spory) z Allegro."""
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-    }
     
     all_issues = []
     offset = 0
@@ -88,9 +74,13 @@ def fetch_discussion_issues(access_token: str, limit: int = 100) -> dict:
     
     while True:
         params = {"offset": offset, "limit": page_limit}
-        url = f"{API_BASE_URL}/sale/issues"
-        response = _request_with_retry(
-            requests.get, url, endpoint="discussion_issues", headers=headers, params=params
+        url = "/sale/issues"
+        response = allegro_request(
+            "GET", url,
+            endpoint="discussion_issues",
+            token=access_token,
+            accept=JSON_BETA,
+            params=params,
         )
         data = response.json()
         issues = data.get("issues", [])
@@ -117,14 +107,14 @@ def fetch_discussion_chat(access_token: str, issue_id: str, limit: int = 100) ->
     Returns:
         dict: {"chat": [...]} - wiadomości w kolejności od najnowszej do najstarszej
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-    }
     params = {"limit": min(limit, 100)}
-    url = f"{API_BASE_URL}/sale/issues/{issue_id}/chat"
-    response = _request_with_retry(
-        requests.get, url, endpoint="discussion_chat", headers=headers, params=params
+    url = f"/sale/issues/{issue_id}/chat"
+    response = allegro_request(
+        "GET", url,
+        endpoint="discussion_chat",
+        token=access_token,
+        accept=JSON_BETA,
+        params=params,
     )
     data = response.json()
     logger.debug(
@@ -142,14 +132,13 @@ def fetch_thread_messages(access_token: str, thread_id: str, limit: int = 20) ->
     
     UWAGA: Messaging API akceptuje maksymalnie limit=20!
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
     params = {"limit": min(limit, 20)}
-    url = f"{API_BASE_URL}/messaging/threads/{thread_id}/messages"
-    response = _request_with_retry(
-        requests.get, url, endpoint="thread_messages", headers=headers, params=params
+    url = f"/messaging/threads/{thread_id}/messages"
+    response = allegro_request(
+        "GET", url,
+        endpoint="thread_messages",
+        token=access_token,
+        params=params,
     )
     data = response.json()
     logger.debug(
@@ -173,11 +162,6 @@ def send_new_message(
 
     Wymagane: login kupującego oraz checkout-form id zamówienia.
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "Content-Type": "application/vnd.allegro.public.v1+json",
-    }
     payload: dict = {
         "recipient": {"login": recipient_login},
         "order": {"id": order_id},
@@ -188,12 +172,11 @@ def send_new_message(
     else:
         payload["attachments"] = []
 
-    url = f"{API_BASE_URL}/messaging/messages"
-    response = _request_with_retry(
-        requests.post,
-        url,
+    url = "/messaging/messages"
+    response = allegro_request(
+        "POST", url,
         endpoint="send_new_message",
-        headers=headers,
+        token=access_token,
         json=payload,
     )
     return response.json()
@@ -208,16 +191,11 @@ def find_thread_id_for_login(access_token: str, buyer_login: str) -> Optional[st
     offset = 0
     limit = 20
     while offset < 200:
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/vnd.allegro.public.v1+json",
-        }
-        url = f"{API_BASE_URL}/messaging/threads"
-        response = _request_with_retry(
-            requests.get,
-            url,
+        url = "/messaging/threads"
+        response = allegro_request(
+            "GET", url,
             endpoint="message_threads",
-            headers=headers,
+            token=access_token,
             params={"offset": offset, "limit": limit},
         )
         data = response.json()
@@ -258,12 +236,6 @@ def send_thread_message(
     Returns:
         dict: Odpowiedź API z danymi wysłanej wiadomości
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "Content-Type": "application/vnd.allegro.public.v1+json",
-    }
-    
     payload = {"text": text}
     
     if attachment_ids:
@@ -271,9 +243,12 @@ def send_thread_message(
     else:
         payload["attachments"] = []
     
-    url = f"{API_BASE_URL}/messaging/threads/{thread_id}/messages"
-    response = _request_with_retry(
-        requests.post, url, endpoint="send_thread_message", headers=headers, json=payload
+    url = f"/messaging/threads/{thread_id}/messages"
+    response = allegro_request(
+        "POST", url,
+        endpoint="send_thread_message",
+        token=access_token,
+        json=payload,
     )
     return response.json()
 
@@ -296,12 +271,6 @@ def send_discussion_message(
     Returns:
         dict: Odpowiedź API z danymi wysłanej wiadomości
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-        "Content-Type": "application/vnd.allegro.beta.v1+json",
-    }
-    
     payload = {
         "text": text,
         "type": "REGULAR"
@@ -310,12 +279,12 @@ def send_discussion_message(
     if attachment_ids:
         payload["attachments"] = [{"id": aid} for aid in attachment_ids]
     
-    url = f"{API_BASE_URL}/sale/issues/{issue_id}/message"
-    response = _request_with_retry(
-        requests.post,
-        url,
+    url = f"/sale/issues/{issue_id}/message"
+    response = allegro_request(
+        "POST", url,
         endpoint="send_discussion_message",
-        headers=headers,
+        token=access_token,
+        accept=JSON_BETA,
         json=payload,
     )
     return response.json()

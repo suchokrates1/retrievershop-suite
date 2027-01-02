@@ -6,10 +6,9 @@ import logging
 import time
 from typing import Callable
 
-import requests
 from sqlalchemy import case, or_
 
-from ..allegro_api.core import ALLEGRO_USER_AGENT
+from ..allegro_api.client import allegro_request
 from ..allegro_helpers import build_inventory_list
 from ..db import get_session
 from ..domain import offer_mapping
@@ -28,18 +27,13 @@ def get_ean_for_offer(offer_id: str, *, log: logging.Logger | None = None) -> st
         if not access_token:
             return ""
 
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/vnd.allegro.public.v1+json",
-            "User-Agent": ALLEGRO_USER_AGENT,
-        }
-        product_offer = _get_json(f"https://api.allegro.pl/sale/product-offers/{offer_id}", headers)
+        product_offer = _get_json(f"/sale/product-offers/{offer_id}")
         product_set = product_offer.get("productSet", [])
         if not product_set:
             return ""
 
         product_id = product_set[0]["product"]["id"]
-        product_data = _get_json(f"https://api.allegro.pl/sale/products/{product_id}", headers)
+        product_data = _get_json(f"/sale/products/{product_id}")
         for parameter in product_data.get("parameters", []):
             if parameter.get("name") == "EAN (GTIN)":
                 values = parameter.get("values", [])
@@ -121,11 +115,8 @@ def new_request_id() -> tuple[float, str]:
     return start_time, f"{int(start_time * 1000)}"
 
 
-def _get_json(url: str, headers: dict) -> dict:
-    response = requests.get(url, headers=headers, timeout=10)
-    if response.status_code != 200:
-        return {}
-    return response.json()
+def _get_json(path: str) -> dict:
+    return allegro_request("GET", path, endpoint="offer-ean").json()
 
 
 def _active_offers_query(db):

@@ -5,6 +5,7 @@ from typing import Optional, Dict, List, Tuple
 from collections import defaultdict
 
 from .db import get_session
+from .domain.carriers import CARRIER_ALLEGRO, carrier_from_name
 from .domain.order_status_query import latest_status_log_ids
 from .models.orders import Order, OrderStatusLog
 from .services.return_core import create_return_from_order
@@ -15,21 +16,6 @@ from .status_config import ALLEGRO_TRACKING_MAP
 
 logger = logging.getLogger(__name__)
 
-# Przewoźnicy - mapowanie nazw na ID API Allegro
-CARRIER_ID_MAP = {
-    "inpost": "INPOST",
-    "poczta polska": "POCZTA_POLSKA",
-    "dpd": "DPD",
-    "ups": "UPS",
-    "dhl": "DHL",
-    "fedex": "FEDEX",
-    "gls": "GLS",
-    "allegro": "ALLEGRO",
-    "paczkomaty": "INPOST",
-    "orlen paczka": "ORLEN_PACZKA",
-}
-
-CARRIER_ALLEGRO = "ALLEGRO"
 # "pobrano" i "blad_druku" tez, bo numer przesylki mozna wpisac recznie
 TRACKED_STATUSES = (
     "pobrano",
@@ -166,21 +152,7 @@ def get_carrier_id(delivery_method: Optional[str], waybill: Optional[str] = None
     if waybill and waybill.upper().startswith("AD"):
         return CARRIER_ALLEGRO
 
-    if not delivery_method:
-        return None
-
-    from .allegro_api.carriers import resolve_carrier_id
-
-    carrier_id = resolve_carrier_id(delivery_method)
-    if carrier_id and carrier_id != "OTHER":
-        return carrier_id
-
-    method_lower = delivery_method.lower().strip()
-    for key, mapped_carrier_id in CARRIER_ID_MAP.items():
-        if key in method_lower:
-            return mapped_carrier_id
-
-    return CARRIER_ALLEGRO
+    return carrier_from_name(delivery_method, CARRIER_ALLEGRO)
 
 
 def sync_parcel_statuses() -> Dict[str, int]:

@@ -1,3 +1,4 @@
+import os
 import re
 from collections import OrderedDict
 from urllib.parse import parse_qs, urlparse
@@ -17,15 +18,12 @@ def _extract_input(html, name):
 
 def test_settings_store_rejects_unrelated_sqlite_engine(tmp_path):
     from sqlalchemy import create_engine
-    from magazyn.settings_store import SettingsStore
+    from magazyn.domain.settings_persistence import _same_database
 
-    first_db = tmp_path / "first.db"
-    second_db = tmp_path / "second.db"
-    engine = create_engine(f"sqlite:///{first_db}", future=True)
-    store = SettingsStore()
+    engine = create_engine(f"sqlite:///{tmp_path / 'first.db'}", future=True)
 
-    assert store._engine_matches_db_path(engine, first_db) is True
-    assert store._engine_matches_db_path(engine, second_db) is False
+    assert _same_database(engine, tmp_path / "first.db") is True
+    assert _same_database(engine, tmp_path / "second.db") is False
 
 
 def test_settings_list_all_keys(app_mod, client, login):
@@ -349,3 +347,51 @@ def test_settings_store_reads_tokens_from_database_url_before_engine(monkeypatch
     assert store.get("ALLEGRO_ACCESS_TOKEN") == "db-access-token"
     assert store.get("ALLEGRO_REFRESH_TOKEN") == "db-refresh-token"
     assert dummy_engine.disposed is True
+
+
+def _count_queries(monkeypatch, store):
+    from magazyn.domain.settings_persistence import SettingsDatabaseGateway
+
+    reads = []
+    for name in ("load", "fetch_version"):
+        original = getattr(SettingsDatabaseGateway, name)
+
+        def counted(self, db_path, _original=original, _name=name):
+            reads.append(_name)
+            return _original(self, db_path)
+
+        monkeypatch.setattr(SettingsDatabaseGateway, name, counted)
+    return reads
+
+
+def test_seria_odczytow_to_najwyzej_jedno_zapytanie(app, monkeypatch):
+    import magazyn.settings_store as store_mod
+
+    store = store_mod.settings_store
+    store.get("PRINTER_NAME")
+    reads = _count_queries(monkeypatch, store)
+    now = [store_mod.time.monotonic() + 100]
+    monkeypatch.setattr(store_mod.time, "monotonic", lambda: now[0])
+
+    for _ in range(50):
+        store.get("PRINTER_NAME")
+    assert reads == ["fetch_version"]
+
+    now[0] += store_mod.CHECK_INTERVAL_SECONDS + 0.1
+    store.get("PRINTER_NAME")
+    assert reads == ["fetch_version"] * 2
+
+
+def test_usuniecie_klucza_dociera_do_innego_workera(app, monkeypatch):
+    import magazyn.settings_store as store_mod
+
+    monkeypatch.setenv("DB_PATH", app.config.get("DB_PATH") or os.environ["DB_PATH"])
+    first, second = store_mod.SettingsStore(), store_mod.SettingsStore()
+    first.update({"KLUCZ_TESTOWY": "stary"})
+    second.refresh()
+    assert second.get("KLUCZ_TESTOWY") == "stary"
+
+    first.update({"KLUCZ_TESTOWY": None})
+    os.environ.pop("KLUCZ_TESTOWY", None)
+    second.refresh()
+    assert not second.get("KLUCZ_TESTOWY")

@@ -39,6 +39,6 @@ def test_komentarz_jako_obiekt_i_pomijanie_pustych(monkeypatch):
         def json(self):
             return {"ratings": ratings}
 
-    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: Response())
-    reviews = mod.fetch_reviews_with_comments("token")
+    monkeypatch.setattr(mod, "allegro_request", lambda *a, **k: Response())
+    reviews = mod.fetch_reviews_with_comments()
     assert [r["comment"] for r in reviews] == ["Lekka ale mocna, polecam", "Szybka dostawa, wszystko OK"]

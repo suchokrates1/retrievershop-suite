@@ -1,9 +1,8 @@
 """
 Sledzenie przesylek Allegro API.
 """
-import requests
 
-from .core import API_BASE_URL, _request_with_retry
+from .client import allegro_request
 
 
 def fetch_parcel_tracking(access_token: str, carrier_id: str, waybills: list[str]) -> dict:
@@ -64,20 +63,14 @@ def fetch_parcel_tracking(access_token: str, carrier_id: str, waybills: list[str
     if not waybills:
         return {"carrierId": carrier_id, "waybills": []}
     
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-    
     params = [("waybill", wb) for wb in waybills]
     
-    url = f"{API_BASE_URL}/order/carriers/{carrier_id}/tracking"
+    url = f"/order/carriers/{carrier_id}/tracking"
     
-    response = _request_with_retry(
-        requests.get,
-        url,
+    response = allegro_request(
+        "GET", url,
         endpoint="parcel_tracking",
-        headers=headers,
+        token=access_token,
         params=params,
     )
     

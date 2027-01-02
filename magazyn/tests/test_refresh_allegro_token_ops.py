@@ -16,7 +16,7 @@ def test_refresh_calls_api_and_returns_zero(app):
             with patch.object(refresh_mod.settings_store, "get", return_value="rt-abc"):
                 with patch.object(
                     refresh_mod,
-                    "refresh_allegro_token",
+                    "renew_access_token",
                     return_value="new-access-token-xyz",
                 ) as mock_refresh:
                     assert refresh_mod.refresh() == 0
@@ -29,7 +29,7 @@ def test_refresh_returns_one_on_api_failure(app):
             with patch.object(refresh_mod.settings_store, "get", return_value="rt-abc"):
                 with patch.object(
                     refresh_mod,
-                    "refresh_allegro_token",
+                    "renew_access_token",
                     side_effect=RuntimeError("auth failed"),
                 ):
                     assert refresh_mod.refresh() == 1

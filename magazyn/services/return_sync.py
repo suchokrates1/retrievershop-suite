@@ -11,7 +11,6 @@ from ..domain.returns import (
     RETURN_STATUS_DELIVERED,
     RETURN_STATUS_COMPLETED,
     RETURN_STATUS_CANCELLED,
-    map_carrier_to_allegro as _map_carrier_to_allegro,
 )
 from .invoice_corrections import retry_corrections
 from .invoice_service import retry_invoice_emails
@@ -64,7 +63,6 @@ __all__ = [
     "process_not_collected_corrections",
     "promote_unclaimed_orders_to_zwrot",
     "expire_stale_returns",
-    "_map_carrier_to_allegro",
     "send_return_notification",
     "RETURN_STATUS_PENDING",
     "RETURN_STATUS_IN_TRANSIT",

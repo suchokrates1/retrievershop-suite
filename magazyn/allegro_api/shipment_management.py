@@ -18,10 +18,7 @@ import time
 import uuid
 from typing import Optional
 
-import requests
-
-from .core import API_BASE_URL, _request_with_retry
-from .tokens import get_allegro_token as _get_allegro_token, refresh_allegro_token as _refresh_allegro_token
+from .client import allegro_request
 
 logger = logging.getLogger(__name__)
 
@@ -50,49 +47,6 @@ _delivery_services_cache_time: float = 0.0
 _CACHE_TTL = 86400  # 24 godziny
 
 
-def _make_headers(token: str, *, content_type: bool = False,
-                  accept_octet: bool = False) -> dict:
-    headers = {"Authorization": f"Bearer {token}"}
-    if accept_octet:
-        headers["Accept"] = "application/octet-stream"
-    else:
-        headers["Accept"] = "application/vnd.allegro.public.v1+json"
-    if content_type:
-        headers["Content-Type"] = "application/vnd.allegro.public.v1+json"
-    return headers
-
-
-def _call_with_refresh(method, url, endpoint, *, json=None,
-                       accept_octet=False, **kwargs):
-    """Wywolaj request z automatycznym odswiezaniem tokenu przy 401."""
-    token, refresh = _get_allegro_token()
-    headers = _make_headers(
-        token, content_type=(json is not None), accept_octet=accept_octet,
-    )
-    refreshed = False
-
-    while True:
-        try:
-            response = _request_with_retry(
-                method, url, endpoint=endpoint, headers=headers,
-                json=json, **kwargs,
-            )
-            return response
-        except Exception as exc:
-            status_code = getattr(
-                getattr(exc, "response", None), "status_code", None,
-            )
-            if status_code in (401, 403) and not refreshed and refresh:
-                refreshed = True
-                token = _refresh_allegro_token(refresh)
-                headers = _make_headers(
-                    token, content_type=(json is not None),
-                    accept_octet=accept_octet,
-                )
-                continue
-            raise
-
-
 def get_delivery_services() -> list[dict]:
     """Pobierz dostepne uslugi dostawy (cachowane na 24h).
 
@@ -110,10 +64,8 @@ def get_delivery_services() -> list[dict]:
             and now - _delivery_services_cache_time < _CACHE_TTL):
         return _delivery_services_cache
 
-    url = f"{API_BASE_URL}/shipment-management/delivery-services"
-    response = _call_with_refresh(
-        requests.get, url, "delivery-services",
-    )
+    url = "/shipment-management/delivery-services"
+    response = allegro_request("GET", url, endpoint="delivery-services")
     data = response.json()
     if isinstance(data, list):
         services = data
@@ -196,7 +148,7 @@ def create_shipment(
     dict
         Odpowiedz z commandId, input, opcjonalnie shipmentId.
     """
-    url = f"{API_BASE_URL}/shipment-management/shipments/create-commands"
+    url = "/shipment-management/shipments/create-commands"
 
     command_id = command_id or str(uuid.uuid4())
 
@@ -236,9 +188,7 @@ def create_shipment(
         "input": input_data,
     }
 
-    response = _call_with_refresh(
-        requests.post, url, "shipment-create", json=body,
-    )
+    response = allegro_request("POST", url, endpoint="shipment-create", repeatable=True, json=body)
     result = response.json()
 
     logger.info(
@@ -260,10 +210,8 @@ def get_create_command_status(command_id: str) -> dict:
         shipmentId: ID przesylki (gdy SUCCESS)
         errors: lista bledow (gdy ERROR)
     """
-    url = f"{API_BASE_URL}/shipment-management/shipments/create-commands/{command_id}"
-    response = _call_with_refresh(
-        requests.get, url, "shipment-create-status",
-    )
+    url = f"/shipment-management/shipments/create-commands/{command_id}"
+    response = allegro_request("GET", url, endpoint="shipment-create-status")
     return response.json()
 
 
@@ -336,10 +284,8 @@ def get_shipment_details(shipment_id: str) -> dict:
         Szczegoly przesylki: status, waybill, packages itp.
         Statusy: DRAFT, CONFIRMED, DISPATCHED, DELIVERED, CANCELLED.
     """
-    url = f"{API_BASE_URL}/shipment-management/shipments/{shipment_id}"
-    response = _call_with_refresh(
-        requests.get, url, "shipment-details",
-    )
+    url = f"/shipment-management/shipments/{shipment_id}"
+    response = allegro_request("GET", url, endpoint="shipment-details")
     return response.json()
 
 
@@ -368,16 +314,16 @@ def get_shipment_label(shipment_ids: list[str], *, page_size: str = "A4",
     RuntimeError
         Gdy etykieta nie jest dostepna.
     """
-    url = f"{API_BASE_URL}/shipment-management/label"
+    url = "/shipment-management/label"
     body = {
         "shipmentIds": shipment_ids,
         "pageSize": page_size,
         "cutLine": cut_line,
     }
 
-    response = _call_with_refresh(
-        requests.post, url, "shipment-label",
-        json=body, accept_octet=True,
+    response = allegro_request(
+        "POST", url, endpoint="shipment-label", repeatable=True, json=body,
+        accept="application/octet-stream",
     )
     return response.content
 
@@ -397,7 +343,7 @@ def cancel_shipment(shipment_id: str) -> dict:
     dict
         Odpowiedz z commandId i input.shipmentId.
     """
-    url = f"{API_BASE_URL}/shipment-management/shipments/cancel-commands"
+    url = "/shipment-management/shipments/cancel-commands"
     command_id = str(uuid.uuid4())
     body = {
         "commandId": command_id,
@@ -406,27 +352,8 @@ def cancel_shipment(shipment_id: str) -> dict:
         },
     }
 
-    response = _call_with_refresh(
-        requests.post, url, "shipment-cancel", json=body,
-    )
+    response = allegro_request("POST", url, endpoint="shipment-cancel", repeatable=True, json=body)
 
     logger.info("Wyslano komende anulowania przesylki %s (commandId=%s)",
                 shipment_id, command_id)
-    return response.json()
-
-
-def get_cancel_command_status(command_id: str) -> dict:
-    """Sprawdz status anulowania przesylki.
-
-    GET /shipment-management/shipments/cancel-commands/{commandId}
-
-    Returns
-    -------
-    dict
-        status: IN_PROGRESS | SUCCESS | ERROR
-    """
-    url = f"{API_BASE_URL}/shipment-management/shipments/cancel-commands/{command_id}"
-    response = _call_with_refresh(
-        requests.get, url, "shipment-cancel-status",
-    )
     return response.json()

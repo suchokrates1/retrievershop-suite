@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from magazyn.allegro_api.tokens import refresh_allegro_token
+from magazyn.allegro_api.tokens import renew_access_token
 from magazyn.factory import create_app
 from magazyn.settings_store import settings_store
 
@@ -35,8 +35,7 @@ def refresh(*, dry_run: bool = False) -> int:
     app = create_app()
     with app.app_context():
         settings_store.reload()
-        refresh_token = settings_store.get("ALLEGRO_REFRESH_TOKEN")
-        if not refresh_token:
+        if not settings_store.get("ALLEGRO_REFRESH_TOKEN"):
             logger.warning(
                 "Brak ALLEGRO_REFRESH_TOKEN w bazie - pomijam odswiezenie "
                 "(backup bedzie bez swiezego tokenu Allegro)"
@@ -48,7 +47,7 @@ def refresh(*, dry_run: bool = False) -> int:
             return 0
 
         try:
-            new_access = refresh_allegro_token(refresh_token)
+            new_access = renew_access_token(settings_store.get("ALLEGRO_ACCESS_TOKEN"))
         except RuntimeError as exc:
             logger.error("Nie udalo sie odswiezyc tokenu Allegro: %s", exc)
             return 1

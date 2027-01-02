@@ -16,7 +16,7 @@ class TestCustomerReturnsPagination:
         newest = [{"id": f"new{i}"} for i in range(100)]
         calls = []
 
-        def fake_get(url, headers=None, params=None, timeout=None):
+        def fake_request(method, path, *, params, **kwargs):
             calls.append(params)
             resp = MagicMock()
             resp.raise_for_status = MagicMock()
@@ -26,11 +26,9 @@ class TestCustomerReturnsPagination:
                 resp.json.return_value = {"count": 103, "customerReturns": newest}
             return resp
 
-        monkeypatch.setattr(return_allegro.requests, "get", fake_get)
+        monkeypatch.setattr(return_allegro, "allegro_request", fake_request)
 
-        result = return_allegro._fetch_recent_customer_returns(
-            {}, return_allegro.logger, limit=100
-        )
+        result = return_allegro._fetch_recent_customer_returns(return_allegro.logger, limit=100)
 
         assert len(result) == 100
         assert calls == [
@@ -43,7 +41,7 @@ class TestCustomerReturnsPagination:
 
         calls = []
 
-        def fake_get(url, headers=None, params=None, timeout=None):
+        def fake_request(method, path, *, params, **kwargs):
             calls.append(params)
             resp = MagicMock()
             resp.raise_for_status = MagicMock()
@@ -56,11 +54,9 @@ class TestCustomerReturnsPagination:
                 }
             return resp
 
-        monkeypatch.setattr(return_allegro.requests, "get", fake_get)
+        monkeypatch.setattr(return_allegro, "allegro_request", fake_request)
 
-        result = return_allegro._fetch_recent_customer_returns(
-            {}, return_allegro.logger, limit=100
-        )
+        result = return_allegro._fetch_recent_customer_returns(return_allegro.logger, limit=100)
 
         assert len(result) == 5
         # Gdy count <= limit, druga strona idzie od offset=0.
@@ -122,18 +118,6 @@ class TestReturnsSystem:
             RETURN_STATUS_CANCELLED,
         ]
         assert len(statuses) == len(set(statuses))
-
-    def test_carrier_mapping(self):
-        """Test mapowania przewoznikow na Allegro API."""
-        from magazyn.domain.returns import map_carrier_to_allegro
-
-        assert map_carrier_to_allegro("InPost") == "INPOST"
-        assert map_carrier_to_allegro("inpost paczkomat") == "INPOST"
-        assert map_carrier_to_allegro("DPD") == "DPD"
-        assert map_carrier_to_allegro("dhl express") == "DHL"
-        assert map_carrier_to_allegro("Poczta Polska") == "POCZTA_POLSKA"
-        assert map_carrier_to_allegro("nieznany") == "ALLEGRO"
-        assert map_carrier_to_allegro(None) is None
 
     def test_send_return_notification(self):
         """Test wysylania powiadomienia o zwrocie."""

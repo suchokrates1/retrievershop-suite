@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 
 RETURN_STATUS_PENDING = "pending"
 RETURN_STATUS_IN_TRANSIT = "in_transit"
@@ -44,40 +42,14 @@ ALLEGRO_RETURN_STATUS_MAP = {
     "REJECTED": RETURN_STATUS_CANCELLED,
 }
 
-CARRIER_TO_ALLEGRO_MAP = {
-    "inpost": "INPOST",
-    "paczkomat": "INPOST",
-    "dpd": "DPD",
-    "dhl": "DHL",
-    "ups": "UPS",
-    "fedex": "FEDEX",
-    "gls": "GLS",
-    "pocztex": "POCZTA_POLSKA",
-    "poczta": "POCZTA_POLSKA",
-}
-
 
 def map_allegro_return_status(allegro_status: str) -> str:
     """Mapuj status Allegro na wewnetrzny status zwrotu."""
     return ALLEGRO_RETURN_STATUS_MAP.get(allegro_status, RETURN_STATUS_PENDING)
 
 
-def map_carrier_to_allegro(carrier_name: Optional[str]) -> Optional[str]:
-    """Mapuj nazwe przewoznika na ID w Allegro API."""
-    if not carrier_name:
-        return None
-
-    carrier_lower = carrier_name.lower()
-    for key, value in CARRIER_TO_ALLEGRO_MAP.items():
-        if key in carrier_lower:
-            return value
-
-    return "ALLEGRO"
-
-
 __all__ = [
     "ALLEGRO_RETURN_STATUS_MAP",
-    "CARRIER_TO_ALLEGRO_MAP",
     "NEVER_SHIPPED_DELIVERED_NOTE",
     "PACKAGE_LEFT_WAREHOUSE_STATUSES",
     "RETURN_STATUS_PENDING",
@@ -87,5 +59,4 @@ __all__ = [
     "RETURN_STATUS_COMPLETED",
     "RETURN_STATUS_CANCELLED",
     "map_allegro_return_status",
-    "map_carrier_to_allegro",
 ]

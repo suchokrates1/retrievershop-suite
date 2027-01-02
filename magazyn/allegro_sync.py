@@ -6,7 +6,6 @@ from decimal import Decimal, InvalidOperation
 from collections.abc import Mapping
 
 from requests.exceptions import HTTPError
-from sqlalchemy import or_
 
 from . import allegro_api
 from .models.allegro import AllegroOffer
@@ -15,16 +14,15 @@ from .db import get_session
 from .parsing import parse_offer_title, normalize_color
 from .services.offer_catalog import refresh_offers_catalog
 from .services.order_sync import match_product_to_warehouse
-from .env_tokens import clear_allegro_tokens, empty_allegro_token_values, update_allegro_tokens
 from .metrics import ALLEGRO_SYNC_ERRORS_TOTAL
 from .domain import allegro_prices
 from .domain.allegro_offer_upsert import upsert_offer_from_api
-from .settings_store import settings_store, SettingsPersistenceError
+from .settings_store import SettingsPersistenceError
 
 logger = logging.getLogger(__name__)
 
 
-_COLOR_COMPONENT_PATTERN = re.compile(r"[\\s/\\-]+")
+_COLOR_COMPONENT_PATTERN = re.compile(r"[\s/\-]+")
 
 
 def _normalize_color_key(value: str) -> str:
@@ -46,302 +44,157 @@ def _normalized_product_color_components(value: str) -> set[str]:
     return components
 
 
-def _raise_settings_store_read_only(exc):
-    guidance = (
-        "Cannot modify Allegro credentials because the settings store is read-only. "
-        "Update them manually in the configuration file and rerun the synchronisation."
-    )
-    ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="settings_store").inc()
-    logger.error(guidance, exc_info=True)
-    raise RuntimeError(guidance) from exc
+PAGE_SIZE = 100
 
 
-def _clear_cached_tokens():
-    from .settings_store import SettingsPersistenceError
+def _failure(reason: str, message: str) -> RuntimeError:
+    ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason=reason).inc()
+    logger.error(message, exc_info=True)
+    return RuntimeError(message)
+
+
+def _fetch_page(token: str, offset: int) -> Mapping:
     try:
-        clear_allegro_tokens()
-    except SettingsPersistenceError as exc:
-        _raise_settings_store_read_only(exc)
+        data = allegro_api.fetch_offers(token, offset=offset, limit=PAGE_SIZE)
+    except HTTPError as exc:
+        status_code = getattr(exc.response, "status_code", None)
+        message = f"Failed to fetch Allegro offers at offset {offset}: HTTP status {status_code}"
+        if status_code == 401:
+            message += "; please re-authorize the Allegro integration"
+        raise _failure("http", message) from exc
+    except Exception as exc:
+        raise _failure("unexpected", f"Failed to fetch Allegro offers at offset {offset}") from exc
+    if not isinstance(data, Mapping):
+        raise _failure(
+            "unexpected",
+            f"Failed to fetch Allegro offers at offset {offset}: malformed response from Allegro",
+        )
+    return data
 
 
-def _invalidate_access_token():
-    """Usun access_token zachowujac refresh_token do ponownej proby odswiezenia."""
-    from .settings_store import SettingsPersistenceError
-    try:
-        updates = empty_allegro_token_values()
-        updates.pop("ALLEGRO_REFRESH_TOKEN", None)
-        settings_store.update(updates)
-    except SettingsPersistenceError as exc:
-        _raise_settings_store_read_only(exc)
+def _fetch_all_offers() -> tuple[list[dict], bool]:
+    """Oferty konta i informacja, czy lista jest pelna.
 
-
-def sync_offers():
-    """Synchronize offers from Allegro with local database.
-
-    Returns
-    -------
-    dict
-        Dictionary containing two keys:
-
-        ``fetched``
-            Number of offers fetched from Allegro across all pages.
-
-        ``matched``
-            Number of offers that were matched with local products and
-            saved or updated in the database.
-
-        ``trend_report``
-            Aggregated price trend entries generated from the stored history
-            samples.
+    Odpowiedz nie ma linku do nastepnej strony, tylko liczbe wszystkich ofert.
     """
-    token = settings_store.get("ALLEGRO_ACCESS_TOKEN")
-    refresh = settings_store.get("ALLEGRO_REFRESH_TOKEN")
-    if not token and refresh:
-        try:
-            token_data = allegro_api.refresh_token(refresh)
-            token = token_data.get("access_token")
-            new_refresh = token_data.get("refresh_token")
-            expires_in = token_data.get("expires_in")
-            if new_refresh:
-                refresh = new_refresh
-            if token:
-                update_allegro_tokens(token, refresh, expires_in=expires_in)
-        except SettingsPersistenceError as exc:
-            _raise_settings_store_read_only(exc)
-        except Exception as exc:
-            logger.exception("Failed to refresh Allegro token")
-            ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="token_refresh").inc()
-            raise RuntimeError(
-                "Failed to refresh Allegro token before syncing offers; "
-                "please re-authorize the Allegro integration"
-            ) from exc
-    if not token:
-        raise RuntimeError("Missing Allegro access token")
+    try:
+        token = allegro_api.current_access_token()
+    except SettingsPersistenceError as exc:
+        raise _failure(
+            "settings_store",
+            "Cannot save the Allegro token because the settings store is read-only",
+        ) from exc
+    except RuntimeError as exc:
+        raise _failure(
+            "token_refresh", "Missing Allegro token; please re-authorize the Allegro integration"
+        ) from exc
 
+    offers: list[dict] = []
     offset = 0
-    limit = 100
-    fetched_count = 0
+    while True:
+        data = _fetch_page(token, offset)
+        page = data.get("offers") or data.get("items", {}).get("offers", [])
+        offers += page
+        complete = len(offers) >= data.get("totalCount", 0)
+        if complete or not page:
+            return offers, complete
+        offset += PAGE_SIZE
+
+
+def _offer_price(offer: dict) -> Decimal | None:
+    """Cena oferty, zero bez ceny, ``None`` dla wartosci, ktorej nie da sie odczytac."""
+    amount = offer.get("price")
+    if amount is None:
+        selling_mode = offer.get("sellingMode")
+        price = selling_mode.get("price") if isinstance(selling_mode, Mapping) else None
+        amount = price.get("amount") if isinstance(price, Mapping) else None
+    if amount is None:
+        return Decimal("0.00")
+    try:
+        return Decimal(amount).quantize(Decimal("0.01"))
+    except (TypeError, ValueError, InvalidOperation):
+        logger.error("Invalid price data for offer %s: %r", offer.get("id"), amount)
+        return None
+
+
+def _size_from_title(session, title: str) -> ProductSize | None:
+    """Rozmiar podpowiedziany przez tytul. Kod EAN ma pierwszenstwo i dochodzi pozniej."""
+    name, color, size = parse_offer_title(title)
+    sizes = (
+        session.query(ProductSize)
+        .join(Product)
+        .filter(Product.name == name, ProductSize.size == size)
+        .all()
+    )
+    color_key = _normalize_color_key(normalize_color(color))
+    if not color_key:
+        found = next((ps for ps in sizes if not ps.product.color), None)
+    else:
+        found = next(
+            (
+                ps for ps in sizes
+                if _normalize_color_key(normalize_color(ps.product.color or "")) == color_key
+            ),
+            None,
+        ) or next(
+            (
+                ps for ps in sizes
+                if color_key in _normalized_product_color_components(ps.product.color or "")
+            ),
+            None,
+        )
+    if found or not (name and size):
+        return found
+    return match_product_to_warehouse(session, name, color or "", size)
+
+
+def _save_offer(session, offer: dict) -> ProductSize | None:
+    """Zapisz oferte i zwroc rozmiar, na ktory wskazuje jej tytul."""
+    title = offer.get("name") or offer.get("title", "")
+    product_size = _size_from_title(session, title) if title else None
+    upsert_offer_from_api(
+        session,
+        offer_id=offer.get("id"),
+        title=title,
+        price=_offer_price(offer),
+        offer_ean=None,
+        publication_status=offer.get("publication", {}).get("status", "ACTIVE"),
+        product_id=product_size.product_id if product_size else None,
+        product_size_id=product_size.id if product_size else None,
+        product_size=product_size,
+        timestamp_dt=datetime.now(timezone.utc),
+    )
+    return product_size
+
+
+def _end_missing_offers(session, present_ids: set[str]) -> None:
+    """Lista z API zawiera tez wstrzymane oferty, wiec brakujaca zostala usunieta."""
+    if not present_ids:
+        return
+    missing = session.query(AllegroOffer).filter(
+        AllegroOffer.publication_status.in_(("ACTIVE", "INACTIVE")),
+        ~AllegroOffer.offer_id.in_(present_ids),
+    ).all()
+    for offer in missing:
+        offer.publication_status = "ENDED"
+    if missing:
+        logger.info("Oznaczono %d ofert jako ENDED (brak w API)", len(missing))
+
+
+def sync_offers() -> dict:
+    """Pobierz oferty z Allegro i zapisz je z podpowiedzia powiazania z magazynem.
+
+    Zwraca ``fetched`` (pobrane), ``matched`` (rozpoznane po tytule)
+    i ``trend_report`` (zmiany cen z historii).
+    """
+    offers, complete = _fetch_all_offers()
     matched_count = 0
-    trend_report: list = []
-    synced_offer_ids: set[str] = set()  # Zbior ID ofert z API
-
     with get_session() as session:
-        while True:
-            try:
-                data = allegro_api.fetch_offers(token, offset=offset, limit=limit)
-            except HTTPError as exc:
-                status_code = getattr(getattr(exc, "response", None), "status_code", None)
-                if status_code == 401 and refresh:
-                    # First check if tokens were refreshed by external process
-                    settings_store.reload()
-                    new_external_token = settings_store.get("ALLEGRO_ACCESS_TOKEN")
-                    if new_external_token and new_external_token != token:
-                        # Use externally refreshed token
-                        token = new_external_token
-                        new_external_refresh = settings_store.get("ALLEGRO_REFRESH_TOKEN")
-                        if new_external_refresh:
-                            refresh = new_external_refresh
-                        continue
-                    # Otherwise try to refresh ourselves
-                    try:
-                        token_data = allegro_api.refresh_token(refresh)
-                    except Exception as refresh_exc:
-                        _invalidate_access_token()
-                        logger.exception("Failed to refresh Allegro token")
-                        ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="token_refresh").inc()
-                        raise RuntimeError(
-                            "Failed to refresh Allegro token after unauthorized response "
-                            f"at offset {offset}; please re-authorize the Allegro integration"
-                        ) from refresh_exc
-                    new_token = token_data.get("access_token")
-                    if not new_token:
-                        _invalidate_access_token()
-                        message = (
-                            "Failed to refresh Allegro offers at offset "
-                            f"{offset}: missing access token"
-                        )
-                        ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="token_refresh").inc()
-                        logger.error(message)
-                        raise RuntimeError(message)
-                    token = new_token
-                    new_refresh = token_data.get("refresh_token")
-                    expires_in = token_data.get("expires_in")
-                    if new_refresh:
-                        refresh = new_refresh
-                    update_allegro_tokens(token, refresh, expires_in=expires_in)
-                    continue
-                if status_code == 401 and not refresh:
-                    _clear_cached_tokens()
-                    message = (
-                        "Failed to fetch Allegro offers at offset "
-                        f"{offset}: unauthorized and no refresh token available"
-                    )
-                    ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="http").inc()
-                    logger.error(message, exc_info=True)
-                    raise RuntimeError(message) from exc
-                detail = f"HTTP status {status_code}" if status_code else "HTTP error"
-                message = (
-                    "Failed to fetch Allegro offers at offset "
-                    f"{offset}: {detail}"
-                )
-                ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="http").inc()
-                logger.error(message, exc_info=True)
-                raise RuntimeError(message) from exc
-            except Exception as exc:
-                message = f"Failed to fetch Allegro offers at offset {offset}"
-                ALLEGRO_SYNC_ERRORS_TOTAL.labels(reason="unexpected").inc()
-                logger.error(message, exc_info=True)
-                raise RuntimeError(message) from exc
-            if not isinstance(data, Mapping):
-                logger.error(
-                    "Malformed response from Allegro at offset %s: %r", offset, data
-                )
-                raise RuntimeError(
-                    "Failed to fetch Allegro offers at offset "
-                    f"{offset}: malformed response from Allegro"
-                )
-
-            offers = data.get("offers") or data.get("items", {}).get("offers", [])
-            if offers:
-                try:
-                    offers = list(offers)
-                except TypeError:
-                    offers = [offer for offer in offers]
-            else:
-                offers = []
-            fetched_count += len(offers)
-            for offer in offers:
-                price_data = offer.get("price")
-                if price_data is None:
-                    selling_mode = offer.get("sellingMode")
-                    if not isinstance(selling_mode, Mapping):
-                        selling_mode = {}
-                    price = selling_mode.get("price")
-                    if not isinstance(price, Mapping):
-                        price = {}
-                    price_data = price.get("amount")
-                if price_data is not None:
-                    try:
-                        price = Decimal(price_data).quantize(Decimal("0.01"))
-                    except (TypeError, ValueError, InvalidOperation):
-                        logger.error(
-                            "Invalid price data for offer %s: %r",
-                            offer.get("id"),
-                            price_data,
-                        )
-                        continue
-                else:
-                    price = Decimal("0.00")
-
-                title = offer.get("name") or offer.get("title", "")
-                
-                # Tytul daje tylko podpowiedz powiazania. Kod EAN nie wystepuje
-                # na liscie ofert - pobiera go refresh_offers_catalog() nizej.
-                product_size = None
-                if title:
-                    name, color, size = parse_offer_title(title)
-                    color = normalize_color(color)
-                    normalized_offer_color_key = _normalize_color_key(color)
-
-                    base_query = (
-                        session.query(ProductSize)
-                        .join(Product)
-                        .filter(Product.name == name, ProductSize.size == size)
-                    )
-
-                    if color:
-                        product_sizes = base_query.all()
-                    else:
-                        product_sizes = (
-                            base_query.filter(
-                                or_(Product.color == "", Product.color.is_(None))
-                            ).all()
-                        )
-
-                    if color:
-                        for candidate in product_sizes:
-                            product_color_value = candidate.product.color or ""
-                            if not product_color_value.strip():
-                                continue
-                            normalized_product_color = normalize_color(product_color_value)
-                            if (
-                                _normalize_color_key(normalized_product_color)
-                                == normalized_offer_color_key
-                            ):
-                                product_size = candidate
-                                break
-                        if not product_size and normalized_offer_color_key:
-                            for candidate in product_sizes:
-                                product_color_value = candidate.product.color or ""
-                                component_keys = _normalized_product_color_components(
-                                    product_color_value
-                                )
-                                if normalized_offer_color_key in component_keys:
-                                    product_size = candidate
-                                    break
-                    else:
-                        product_size = product_sizes[0] if product_sizes else None
-
-                if not product_size and name and size:
-                    product_size = match_product_to_warehouse(
-                        session, name, color or "", size
-                    )
-                    if product_size:
-                        logger.debug(
-                            "Matched offer %s by series/color/size: %s",
-                            offer.get("id"),
-                            title[:80],
-                        )
-
-                product_id = product_size.product_id if product_size else None
-                product_size_id = product_size.id if product_size else None
-
-                offer_id = offer.get("id")
-                synced_offer_ids.add(offer_id)
-                
-                # Pobierz status publikacji z API
-                publication = offer.get("publication", {})
-                publication_status = publication.get("status", "ACTIVE")
-                
-                timestamp_dt = datetime.now(timezone.utc)
-                upsert_offer_from_api(
-                    session,
-                    offer_id=offer_id,
-                    title=title,
-                    price=price,
-                    offer_ean=None,
-                    publication_status=publication_status,
-                    product_id=product_id,
-                    product_size_id=product_size_id,
-                    product_size=product_size,
-                    timestamp_dt=timestamp_dt,
-                )
-
-                if product_size:
-                    matched_count += 1
-            
-            # Pagination based on totalCount (API doesn't return nextPage)
-            total_count = data.get("totalCount", 0)
-            if fetched_count >= total_count:
-                # All offers fetched
-                break
-            
-            # Move to next page
-            offset += limit
-
-        # Oznacz oferty ktorych nie ma w API jako ENDED. Lista z API zawiera
-        # tez wstrzymane, wiec brak wstrzymanej znaczy, ze ja usunieto.
-        if synced_offer_ids:
-            stale_offers = session.query(AllegroOffer).filter(
-                AllegroOffer.publication_status.in_(("ACTIVE", "INACTIVE")),
-                ~AllegroOffer.offer_id.in_(synced_offer_ids)
-            ).all()
-            for stale in stale_offers:
-                stale.publication_status = "ENDED"
-                logger.debug(f"Oznaczono oferte {stale.offer_id} jako ENDED (brak w API)")
-            if stale_offers:
-                logger.info(f"Oznaczono {len(stale_offers)} ofert jako ENDED (brak w API)")
-        
+        for offer in offers:
+            if _offer_price(offer) is not None and _save_offer(session, offer):
+                matched_count += 1
+        if complete:
+            _end_missing_offers(session, {offer.get("id") for offer in offers})
         session.flush()
         trend_report = allegro_prices.generate_trend_report(session)
 
@@ -354,7 +207,7 @@ def sync_offers():
     if trend_report:
         logger.info("Generated Allegro price trend report with %d entries", len(trend_report))
 
-    return {"fetched": fetched_count, "matched": matched_count, "trend_report": trend_report}
+    return {"fetched": len(offers), "matched": matched_count, "trend_report": trend_report}
 
 
 if __name__ == "__main__":

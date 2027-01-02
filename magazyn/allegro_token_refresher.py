@@ -9,16 +9,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from requests.exceptions import HTTPError, RequestException
-
-from . import allegro_api
-from .env_tokens import update_allegro_tokens
+from .allegro_api.tokens import renew_access_token
 from .metrics import (
     ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL,
     ALLEGRO_TOKEN_REFRESH_LAST_SUCCESS,
     ALLEGRO_TOKEN_REFRESH_RETRIES_TOTAL,
 )
-from .settings_store import SettingsPersistenceError, settings_store
+from .settings_store import settings_store
 from .utils import parse_optional_int
 
 LOGGER = logging.getLogger(__name__)
@@ -137,8 +134,7 @@ class AllegroTokenRefresher:
         return (refresh_at - now).total_seconds()
 
     def _refresh_tokens(self) -> bool:
-        refresh_token = settings_store.get("ALLEGRO_REFRESH_TOKEN")
-        if not refresh_token:
+        if not settings_store.get("ALLEGRO_REFRESH_TOKEN"):
             LOGGER.debug(
                 "Skipping automatic Allegro token refresh because no refresh token is stored",
             )
@@ -146,60 +142,15 @@ class AllegroTokenRefresher:
             return True
 
         try:
-            payload = allegro_api.refresh_token(refresh_token)
-        except HTTPError as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            LOGGER.warning(
-                "Automatic Allegro token refresh failed with HTTP status %s",
-                status_code or "unknown",
-                exc_info=True,
-            )
-            ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="error").inc()
-            return False
-        except RequestException as exc:
-            LOGGER.warning("Automatic Allegro token refresh failed: %s", exc, exc_info=True)
-            ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="error").inc()
-            return False
+            renew_access_token(settings_store.get("ALLEGRO_ACCESS_TOKEN"))
         except Exception:
-            LOGGER.exception("Unexpected error while refreshing Allegro tokens automatically")
-            ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="error").inc()
-            return False
-
-        access_token = None
-        new_refresh_token = refresh_token
-        expires_in: Optional[int] = None
-        metadata: dict[str, object] = {}
-        if isinstance(payload, dict):
-            access_token = payload.get("access_token")
-            new_refresh_raw = payload.get("refresh_token")
-            if new_refresh_raw:
-                new_refresh_token = new_refresh_raw
-            expires_in = parse_optional_int(payload.get("expires_in"))
-            if payload.get("scope"):
-                metadata["scope"] = payload["scope"]
-            if payload.get("token_type"):
-                metadata["token_type"] = payload["token_type"]
-
-        if not access_token:
-            LOGGER.error("Automatic Allegro token refresh returned no access token")
-            ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="error").inc()
-            return False
-
-        try:
-            update_allegro_tokens(access_token, new_refresh_token, expires_in, metadata)
-        except SettingsPersistenceError:
-            LOGGER.exception(
-                "Failed to persist refreshed Allegro tokens; the settings store might be read-only",
-            )
+            LOGGER.exception("Automatic Allegro token refresh failed")
             ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="error").inc()
             return False
 
         ALLEGRO_TOKEN_REFRESH_ATTEMPTS_TOTAL.labels(result="success").inc()
         ALLEGRO_TOKEN_REFRESH_LAST_SUCCESS.set(time.time())
-        LOGGER.info(
-            "Successfully refreshed Allegro access token automatically (expires in %s seconds)",
-            expires_in if expires_in is not None else "unknown",
-        )
+        LOGGER.info("Refreshed Allegro access token")
         return True
 
     def _send_token_alert(self, reason: str) -> None:

@@ -144,7 +144,7 @@ def test_initiate_refund_normalizes_custom_reason_to_refund(monkeypatch):
         lambda access_token, order_external_id: (checkout_form, None),
     )
     monkeypatch.setattr(
-        "magazyn.allegro_api.refunds._request_with_retry",
+        "magazyn.allegro_api.refunds.allegro_request",
         fake_request_with_retry,
     )
 
@@ -433,7 +433,7 @@ def test_initiate_refund_includes_delivery_when_requested(monkeypatch):
         return DummyResponse()
 
     monkeypatch.setattr("magazyn.allegro_api.refunds.get_checkout_form", lambda access_token, order_external_id: (checkout_form, None))
-    monkeypatch.setattr("magazyn.allegro_api.refunds._request_with_retry", fake_request_with_retry)
+    monkeypatch.setattr("magazyn.allegro_api.refunds.allegro_request", fake_request_with_retry)
 
     success, message, _ = initiate_refund(
         access_token="token",

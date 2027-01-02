@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-from .core import API_BASE_URL, DEFAULT_TIMEOUT, _extract_allegro_error_details, _request_with_retry
+from .client import JSON_BETA, allegro_request
+from .core import _extract_allegro_error_details
 
 logger = logging.getLogger(__name__)
 
@@ -60,19 +61,13 @@ def get_customer_return(access_token: str, return_id: str) -> Tuple[Optional[Dic
     if not return_id:
         return None, "Brak ID zwrotu Allegro"
     
-    url = f"{API_BASE_URL}/order/customer-returns/{return_id}"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.beta.v1+json",
-    }
-    
+    url = f"/order/customer-returns/{return_id}"
     try:
-        response = _request_with_retry(
-            requests.get,
-            url,
+        response = allegro_request(
+            "GET", url,
             endpoint="customer-returns",
-            headers=headers,
-            timeout=DEFAULT_TIMEOUT
+            token=access_token,
+            accept=JSON_BETA,
         )
         
         if response.status_code == 200:
@@ -163,16 +158,9 @@ def get_checkout_form(access_token: str, order_external_id: str) -> Tuple[Option
     """
     Pobierz dane checkout-form (platnosc, line items) z Allegro API.
     """
-    url = f"{API_BASE_URL}/order/checkout-forms/{order_external_id}"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
+    url = f"/order/checkout-forms/{order_external_id}"
     try:
-        response = _request_with_retry(
-            requests.get, url, endpoint="checkout-forms",
-            headers=headers, timeout=DEFAULT_TIMEOUT
-        )
+        response = allegro_request("GET", url, endpoint="checkout-forms", token=access_token)
         if response.status_code == 200:
             return response.json(), None
         return None, f"Blad pobierania checkout-form ({response.status_code}): {response.text[:200]}"
@@ -190,19 +178,13 @@ def get_payment_operations(
     if not payment_id:
         return [], "Brak payment.id"
 
-    url = f"{API_BASE_URL}/payments/payment-operations"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
+    url = "/payments/payment-operations"
     try:
-        response = _request_with_retry(
-            requests.get,
-            url,
+        response = allegro_request(
+            "GET", url,
             endpoint="payment-operations",
-            headers=headers,
+            token=access_token,
             params={"payment.id": payment_id},
-            timeout=DEFAULT_TIMEOUT,
         )
         if response.status_code == 200:
             data = response.json()
@@ -484,21 +466,18 @@ def initiate_refund(
                 }
             }
 
-    url = f"{API_BASE_URL}/payments/refunds"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "Content-Type": "application/vnd.allegro.public.v1+json",
-    }
-
+    url = "/payments/refunds"
     try:
         logger.info(
             "Inicjuje zwrot pieniedzy: return_id=%s, order=%s, payment=%s, command=%s",
             return_id or "<synthetic>", order_external_id, payment_id, command_id,
         )
-        response = _request_with_retry(
-            requests.post, url, endpoint="payments-refunds",
-            headers=headers, json=payload, timeout=DEFAULT_TIMEOUT,
+        response = allegro_request(
+            "POST", url,
+            endpoint="payments-refunds",
+            repeatable=True,  # commandId chroni przed drugim zwrotem
+            token=access_token,
+            json=payload,
         )
 
         if response.status_code in (200, 201):

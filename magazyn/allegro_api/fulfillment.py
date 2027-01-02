@@ -13,13 +13,7 @@ Dostepne statusy fulfillment:
 import logging
 from typing import Optional
 
-import requests
-
-from .core import (
-    API_BASE_URL,
-    _request_with_retry,
-)
-from .tokens import get_allegro_token as _get_allegro_token, refresh_allegro_token as _refresh_allegro_token
+from .client import allegro_request
 
 logger = logging.getLogger(__name__)
 
@@ -32,45 +26,6 @@ VALID_FULFILLMENT_STATUSES = frozenset({
     "PICKED_UP",
     "CANCELLED",
 })
-
-
-def _make_headers(token: str, *, content_type: bool = False) -> dict:
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-    if content_type:
-        headers["Content-Type"] = "application/vnd.allegro.public.v1+json"
-    return headers
-
-
-def _call_with_refresh(method, url, endpoint, *, json=None, **kwargs):
-    """Wywolaj request z automatycznym odswiezaniem tokenu przy 401."""
-    token, refresh = _get_allegro_token()
-    headers = _make_headers(token, content_type=(json is not None))
-    refreshed = False
-
-    while True:
-        try:
-            response = _request_with_retry(
-                method,
-                url,
-                endpoint=endpoint,
-                headers=headers,
-                json=json,
-                **kwargs,
-            )
-            return response
-        except Exception as exc:
-            status_code = getattr(
-                getattr(exc, "response", None), "status_code", None
-            )
-            if status_code in (401, 403) and not refreshed and refresh:
-                refreshed = True
-                token = _refresh_allegro_token(refresh)
-                headers = _make_headers(token, content_type=(json is not None))
-                continue
-            raise
 
 
 def update_fulfillment_status(
@@ -109,14 +64,12 @@ def update_fulfillment_status(
             f"Dozwolone: {', '.join(sorted(VALID_FULFILLMENT_STATUSES))}"
         )
 
-    url = f"{API_BASE_URL}/order/checkout-forms/{checkout_form_id}/fulfillment"
+    url = f"/order/checkout-forms/{checkout_form_id}/fulfillment"
     body = {"status": status}
     if shipment_summary:
         body["shipmentSummary"] = shipment_summary
 
-    response = _call_with_refresh(
-        requests.put, url, "fulfillment-update", json=body
-    )
+    response = allegro_request("PUT", url, endpoint="fulfillment-update", json=body)
 
     logger.info(
         "Fulfillment %s -> %s dla zamowienia %s",
@@ -156,7 +109,7 @@ def add_shipment_tracking(
     dict
         Dane utworzonej przesylki z Allegro.
     """
-    url = f"{API_BASE_URL}/order/checkout-forms/{checkout_form_id}/shipments"
+    url = f"/order/checkout-forms/{checkout_form_id}/shipments"
     body = {
         "carrierId": carrier_id,
         "waybill": waybill,
@@ -164,9 +117,7 @@ def add_shipment_tracking(
         "lineItemsSent": line_items_sent,
     }
 
-    response = _call_with_refresh(
-        requests.post, url, "shipment-add", json=body
-    )
+    response = allegro_request("POST", url, endpoint="shipment-add", repeatable=True, json=body)
 
     logger.info(
         "Dodano przesylke %s/%s do zamowienia %s",
@@ -190,11 +141,9 @@ def get_shipment_tracking_numbers(checkout_form_id: str) -> list[dict]:
     list[dict]
         Lista przesylek, kazda zawiera carrierId, waybill, itp.
     """
-    url = f"{API_BASE_URL}/order/checkout-forms/{checkout_form_id}/shipments"
+    url = f"/order/checkout-forms/{checkout_form_id}/shipments"
 
-    response = _call_with_refresh(
-        requests.get, url, "shipment-list"
-    )
+    response = allegro_request("GET", url, endpoint="shipment-list")
 
     data = response.json()
     shipments = data.get("shipments", [])

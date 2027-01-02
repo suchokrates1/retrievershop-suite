@@ -88,7 +88,10 @@ def send_thread_message_payload(
         return {"error": message}, 502
     except RequestException:
         active_logger.exception("Błąd sieci podczas wysyłania wiadomości Allegro dla wątku %s", thread_id)
-        return {"error": "Nie udało się połączyć z Allegro. Spróbuj ponownie."}, 502
+        return {
+            "error": "Allegro nie potwierdziło wysłania. Odśwież wątek i sprawdź, "
+            "czy wiadomość dotarła, zanim wyślesz ją ponownie.",
+        }, 502
 
     return _cache_sent_message(thread_id, content, response, username, active_logger), 200
 

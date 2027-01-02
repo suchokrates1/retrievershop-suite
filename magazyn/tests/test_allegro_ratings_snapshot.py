@@ -18,7 +18,7 @@ def test_fetch_and_save_snapshot(monkeypatch):
 
     calls = []
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_request(method, url, **kwargs):
         calls.append(url)
         if url.endswith("/me"):
             return Resp({"id": "47420720", "login": "Retriever_Shop"})
@@ -34,7 +34,7 @@ def test_fetch_and_save_snapshot(monkeypatch):
 
     stored = {}
 
-    monkeypatch.setattr(mod.requests, "get", fake_get)
+    monkeypatch.setattr(mod, "allegro_request", fake_request)
     monkeypatch.setattr(mod, "_count_orders", lambda: 762)
     monkeypatch.setattr(
         mod.settings_store,

@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from functools import partial
 from typing import Any
 
-import requests
 from flask import Blueprint, jsonify, request
 from flask_wtf.csrf import generate_csrf
 
 from .auth import login_required
-from .allegro_api.core import API_BASE_URL, _extract_allegro_error_details, _request_with_retry
-from .allegro_api.tokens import get_allegro_token as _get_allegro_token, refresh_allegro_token as _refresh_allegro_token
+from .allegro_api.client import allegro_request
+from .allegro_api.core import _extract_allegro_error_details
 from .wfirma_api.client import WFirmaClient, WFirmaError
 
 
@@ -112,39 +110,17 @@ def execute_allegro_proxy_request(
     body: dict[str, Any] | list[Any] | None = None,
 ) -> dict[str, Any]:
     normalized_method, normalized_path = _validate_allegro_request(method, path)
-    token, refresh = _get_allegro_token()
-    url = f"{API_BASE_URL}{normalized_path}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-    if body is not None:
-        headers["Content-Type"] = "application/vnd.allegro.public.v1+json"
-
-    request_callable = partial(requests.request, normalized_method)
-    refreshed = False
-
-    while True:
-        try:
-            response = _request_with_retry(
-                request_callable,
-                url,
-                endpoint=f"proxy:{normalized_path.split('/', 2)[1]}",
-                headers=headers,
-                params=params,
-                json=body,
-            )
-            return _serialize_response(response)
-        except Exception as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            if status_code in (401, 403) and not refreshed and refresh:
-                refreshed = True
-                new_token = _refresh_allegro_token(refresh)
-                headers["Authorization"] = f"Bearer {new_token}"
-                continue
-
-            details = _extract_allegro_error_details(getattr(exc, "response", None))
-            raise RuntimeError(details.get("error_message") or str(exc)) from exc
+    try:
+        response = allegro_request(
+            normalized_method, normalized_path,
+            endpoint=f"proxy:{normalized_path.split('/', 2)[1]}",
+            params=params,
+            json=body,
+        )
+    except Exception as exc:
+        details = _extract_allegro_error_details(getattr(exc, "response", None))
+        raise RuntimeError(details.get("error_message") or str(exc)) from exc
+    return _serialize_response(response)
 
 
 def execute_wfirma_proxy_request(

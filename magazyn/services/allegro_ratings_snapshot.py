@@ -7,9 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-import requests
-
-from ..allegro_api.core import ALLEGRO_USER_AGENT
+from ..allegro_api.client import allegro_request
 from ..settings_store import settings_store
 
 logger = logging.getLogger(__name__)
@@ -19,36 +17,17 @@ DEFAULT_LOGIN = "Retriever_Shop"
 SYNC_MAX_AGE_SECONDS = 6 * 3600
 
 
-def _headers(token: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "User-Agent": ALLEGRO_USER_AGENT,
-    }
-
-
-def fetch_ratings_snapshot(access_token: str | None = None) -> dict[str, Any]:
+def fetch_ratings_snapshot() -> dict[str, Any]:
     """Pobierz podsumowanie ocen z Allegro API."""
-    token = access_token or settings_store.get("ALLEGRO_ACCESS_TOKEN")
-    if not token:
-        raise RuntimeError("missing ALLEGRO_ACCESS_TOKEN")
-
-    headers = _headers(token)
-    me = requests.get("https://api.allegro.pl/me", headers=headers, timeout=25)
-    me.raise_for_status()
-    me_data = me.json()
+    me_data = allegro_request("GET", "/me", endpoint="me").json()
     user_id = str(me_data.get("id") or "")
     login = str(me_data.get("login") or DEFAULT_LOGIN)
     if not user_id:
         raise RuntimeError("allegro /me missing id")
 
-    summary = requests.get(
-        f"https://api.allegro.pl/users/{user_id}/ratings-summary",
-        headers=headers,
-        timeout=25,
-    )
-    summary.raise_for_status()
-    data = summary.json()
+    data = allegro_request(
+        "GET", f"/users/{user_id}/ratings-summary", endpoint="ratings-summary"
+    ).json()
 
     recommended = data.get("recommended") or {}
     not_recommended = data.get("notRecommended") or {}

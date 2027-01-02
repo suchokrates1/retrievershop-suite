@@ -156,7 +156,7 @@ def test_oauth_callback_state_mismatch(client, login, allegro_oauth_config):
     flashes = _get_flashes(client)
     assert any("state" in message.lower() for _, message in flashes)
 
-    assert settings_store.get("ALLEGRO_ACCESS_TOKEN") is None
+    assert not settings_store.get("ALLEGRO_ACCESS_TOKEN")
 
 
 def test_oauth_callback_missing_code(client, login, allegro_oauth_config):
@@ -172,7 +172,7 @@ def test_oauth_callback_missing_code(client, login, allegro_oauth_config):
     flashes = _get_flashes(client)
     assert any("brak kodu" in message.lower() for _, message in flashes)
 
-    assert settings_store.get("ALLEGRO_ACCESS_TOKEN") is None
+    assert not settings_store.get("ALLEGRO_ACCESS_TOKEN")
 
 
 def test_oauth_callback_handles_api_error(
@@ -198,7 +198,7 @@ def test_oauth_callback_handles_api_error(
     flashes = _get_flashes(client)
     assert any("http status 400" in message.lower() for _, message in flashes)
 
-    assert settings_store.get("ALLEGRO_ACCESS_TOKEN") is None
+    assert not settings_store.get("ALLEGRO_ACCESS_TOKEN")
 
 
 def test_debug_route_state_mismatch(client, login, allegro_oauth_config):
@@ -238,4 +238,4 @@ def test_debug_route_handles_api_error(
     flashes = _get_flashes(client)
     assert any("http status 400" in message.lower() for _, message in flashes)
 
-    assert settings_store.get("ALLEGRO_ACCESS_TOKEN") is None
+    assert not settings_store.get("ALLEGRO_ACCESS_TOKEN")

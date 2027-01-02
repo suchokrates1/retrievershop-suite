@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-import requests
+from requests import RequestException
 
-from ..allegro_api.core import ALLEGRO_USER_AGENT, API_BASE_URL, DEFAULT_TIMEOUT
+from ..allegro_api.client import allegro_request
 from ..settings_store import settings_store
 
 logger = logging.getLogger(__name__)
@@ -79,16 +79,6 @@ def _parse_datetime(dt_str: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def _get_headers(access_token: str) -> Dict[str, str]:
-    """Zwraca nagłówki dla API Allegro."""
-    return {
-        'Authorization': f'Bearer {access_token}',
-        'Accept': 'application/vnd.allegro.public.v1+json',
-        'Content-Type': 'application/vnd.allegro.public.v1+json',
-        'User-Agent': ALLEGRO_USER_AGENT,
-    }
-
-
 def fetch_all_promo_options(access_token: str, limit: int = 5000) -> List[Dict[str, Any]]:
     """
     Pobiera opcje promowania dla wszystkich ofert sprzedawcy.
@@ -96,20 +86,16 @@ def fetch_all_promo_options(access_token: str, limit: int = 5000) -> List[Dict[s
     Returns:
         Lista słowników z danymi promo-options
     """
-    url = f'{API_BASE_URL}/sale/offers/promo-options'
-    headers = _get_headers(access_token)
     params = {'limit': limit, 'offset': 0}
     
     all_options = []
     
     try:
         while True:
-            response = requests.get(url, headers=headers, params=params, timeout=DEFAULT_TIMEOUT)
-            if response.status_code != 200:
-                logger.error(f"Błąd pobierania promo-options: {response.status_code} - {response.text[:200]}")
-                break
-            
-            data = response.json()
+            data = allegro_request(
+                "GET", "/sale/offers/promo-options",
+                endpoint="promo-options", token=access_token, params=params,
+            ).json()
             options = data.get('promoOptions', [])
             all_options.extend(options)
             
@@ -120,28 +106,25 @@ def fetch_all_promo_options(access_token: str, limit: int = 5000) -> List[Dict[s
             
             params['offset'] += limit
             
-    except requests.RequestException as e:
-        logger.error(f"Błąd połączenia przy pobieraniu promo-options: {e}")
+    except RequestException as e:
+        logger.error(f"Błąd pobierania promo-options: {e}")
     
     return all_options
 
 
 def fetch_offer_info(access_token: str, offer_id: str) -> Dict[str, str]:
     """Pobiera nazwe i status publikacji oferty z Allegro API."""
-    url = f'{API_BASE_URL}/sale/product-offers/{offer_id}'
-    headers = _get_headers(access_token)
-    
     try:
-        response = requests.get(url, headers=headers, timeout=DEFAULT_TIMEOUT)
-        if response.status_code == 200:
-            data = response.json()
-            return {
-                'name': data.get('name', f'Oferta {offer_id}'),
-                'publication_status': data.get('publication', {}).get('status', 'UNKNOWN'),
-            }
-    except requests.RequestException:
-        pass
-    
+        data = allegro_request(
+            "GET", f"/sale/product-offers/{offer_id}", endpoint="promo-offer", token=access_token
+        ).json()
+        return {
+            'name': data.get('name', f'Oferta {offer_id}'),
+            'publication_status': data.get('publication', {}).get('status', 'UNKNOWN'),
+        }
+    except RequestException as exc:
+        logger.warning("Nie pobrano oferty %s: %s", offer_id, exc)
+
     return {'name': f'Oferta {offer_id}', 'publication_status': 'UNKNOWN'}
 
 
@@ -266,9 +249,6 @@ def disable_promotion(
     Returns:
         True jeśli sukces
     """
-    url = f'{API_BASE_URL}/sale/offers/{offer_id}/promo-options-modification'
-    headers = _get_headers(access_token)
-    
     modification_type = 'REMOVE_NOW' if immediate else 'REMOVE_WITH_END_OF_CYCLE'
     
     body = {
@@ -280,15 +260,14 @@ def disable_promotion(
     }
     
     try:
-        response = requests.post(url, headers=headers, json=body, timeout=DEFAULT_TIMEOUT)
-        if response.status_code == 200:
-            logger.info(f"Wyłączono wyróżnienie dla oferty {offer_id}")
-            return True
-        else:
-            logger.error(f"Błąd wyłączania wyróżnienia: {response.status_code} - {response.text}")
-            return False
-    except requests.RequestException as e:
-        logger.error(f"Błąd połączenia: {e}")
+        allegro_request(
+            "POST", f"/sale/offers/{offer_id}/promo-options-modification",
+            endpoint="promo-options-modification", token=access_token, json=body,
+        )
+        logger.info("Wyłączono wyróżnienie dla oferty %s", offer_id)
+        return True
+    except RequestException as e:
+        logger.error("Błąd wyłączania wyróżnienia oferty %s: %s", offer_id, e)
         return False
 
 

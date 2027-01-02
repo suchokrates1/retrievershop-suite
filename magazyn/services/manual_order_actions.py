@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 from sqlalchemy import desc
 
-from ..domain.returns import map_carrier_to_allegro
+from ..domain.carriers import CARRIER_ALLEGRO, carrier_from_name
 from ..models.orders import Order, OrderStatusLog
 from .order_status import add_order_status
 from .print_agent_storage import PrintAgentStorage
@@ -27,9 +27,7 @@ def is_manual_order(order: Order | str) -> bool:
 
 
 def resolve_manual_courier_code(delivery_method: Optional[str]) -> Optional[str]:
-    if not delivery_method:
-        return None
-    return map_carrier_to_allegro(delivery_method)
+    return carrier_from_name(delivery_method, CARRIER_ALLEGRO)
 
 
 def _mark_manual_order_printed(db, order_id: str, *, tracking_number: str, courier_code: Optional[str]) -> None:

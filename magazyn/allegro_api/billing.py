@@ -7,9 +7,8 @@ import logging
 import time
 from typing import Optional
 
-import requests
 
-from .core import API_BASE_URL, _request_with_retry
+from .client import allegro_request
 from .shipping import estimate_allegro_shipping_cost
 
 
@@ -66,11 +65,6 @@ def fetch_billing_entries(
         >>> for entry in entries.get("billingEntries", []):
         ...     print(f"{entry['type']['name']}: {entry['value']['amount']} PLN")
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-    }
-    
     params = {"limit": limit}
     if offset:
         params["offset"] = offset
@@ -90,13 +84,12 @@ def fetch_billing_entries(
             params_list.append(("type.id", type_id))
         params = params_list
     
-    url = f"{API_BASE_URL}/billing/billing-entries"
+    url = "/billing/billing-entries"
     
-    response = _request_with_retry(
-        requests.get,
-        url,
+    response = allegro_request(
+        "GET", url,
         endpoint="billing_entries",
-        headers=headers,
+        token=access_token,
         params=params,
     )
     
@@ -152,19 +145,13 @@ def fetch_billing_types(access_token: str) -> list:
         >>> for t in types:
         ...     print(f"{t['id']}: {t['description']}")
     """
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.allegro.public.v1+json",
-        "Accept-Language": "pl-PL",
-    }
+    url = "/billing/billing-types"
     
-    url = f"{API_BASE_URL}/billing/billing-types"
-    
-    response = _request_with_retry(
-        requests.get,
-        url,
+    response = allegro_request(
+        "GET", url,
         endpoint="billing_types",
-        headers=headers,
+        token=access_token,
+        headers={"Accept-Language": "pl-PL"},
     )
     
     return response.json()
