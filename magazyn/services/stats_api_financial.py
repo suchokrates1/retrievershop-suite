@@ -225,6 +225,7 @@ def stats_profit(filters):
         "summary": {
             "revenue": float(revenue),
             "net_profit": float(net_profit),
+            "fixed_costs_included": unfiltered,
             "mom": _pct_change(revenue, prev_revenue),
             "wow": _pct_change(wow_revenue, wow_prev_revenue),
         },

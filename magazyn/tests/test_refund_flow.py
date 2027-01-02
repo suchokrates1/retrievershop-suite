@@ -303,6 +303,37 @@ def test_nasz_zwrot_wykryty_w_sklepie_dostaje_korekte(app):
     assert [row.return_id for row in _corrections(WOO)] == [return_id]
 
 
+@pytest.mark.parametrize("refunded, delivery", [("-50.00", [False]), ("-65.00", [True])])
+def test_reczny_zwrot_w_sklepie_sam_wystawia_korekte(app, refunded, delivery):
+    _order(wfirma_invoice_id=5)
+    return_id = _return()
+    return_woo.mark_woo_return_refunded_from_order(WOO, [{"total": refunded}])
+    return_woo.mark_woo_return_refunded_from_order(WOO, [{"total": refunded}])
+    rows = _corrections(WOO)
+    assert [row.return_id for row in rows] == [return_id]
+    assert [json.loads(row.options_json)["include_delivery"] for row in rows] == delivery
+    assert _get(Return, return_id).refunded_delivery is delivery[0]
+
+
+def test_reczny_zwrot_calego_zamowienia_koryguje_dostawe_raz(app):
+    _order(wfirma_invoice_id=5)
+    _return(items=(("Obroza", 2),))
+    _return(items=(("Smycz", 1),))
+    return_woo.mark_woo_return_refunded_from_order(WOO, [], whole_order=True)
+    options = [json.loads(row.options_json)["include_delivery"] for row in _corrections(WOO)]
+    assert options == [False, True]
+
+
+def test_reczny_zwrot_innej_kwoty_zostawia_korekte_czlowiekowi(app, monkeypatch):
+    alerts = []
+    monkeypatch.setattr(return_woo, "send_critical_alert", lambda *args: alerts.append(args))
+    _order(wfirma_invoice_id=5)
+    return_id = _return()
+    return_woo.mark_woo_return_refunded_from_order(WOO, [{"total": "-58"}])
+    assert _get(Return, return_id).refund_processed
+    assert _corrections(WOO) == [] and len(alerts) == 1
+
+
 # --- korekty --------------------------------------------------------------------
 
 

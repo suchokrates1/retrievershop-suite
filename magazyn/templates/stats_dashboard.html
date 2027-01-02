@@ -1282,6 +1282,7 @@ function statsDashboard() {
                     label: 'Zysk netto',
                     value: netProfit.toFixed(2) + ' zł',
                     sub: this.abbr('WoW') + ': ' + (profit.data.summary.wow === null ? '-' : profit.data.summary.wow.toFixed(2) + '%')
+                        + (profit.data.summary.fixed_costs_included ? '' : '<br>Bez kosztów stałych: są wspólne dla całej firmy')
                 }
             ];
             const t = sales.meta && sales.meta.telemetry ? sales.meta.telemetry : null;

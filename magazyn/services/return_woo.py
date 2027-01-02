@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from ..db import get_session
+from ..domain.money import money
 from ..domain.returns import (
     RETURN_STATUS_CANCELLED,
     RETURN_STATUS_COMPLETED,
@@ -27,7 +28,7 @@ from .agent_state import read_state, write_state
 from .invoice_corrections import queue_correction
 from .order_status import add_order_status
 from .return_core import add_return_status_log, create_return_from_order
-from .return_refunds import _items_amount, refund_marker
+from .return_refunds import _delivery_to_refund, _items_amount, refund_marker
 from .return_ship_instructions import ensure_instruction_token, instruction_page_url
 
 logger = logging.getLogger(__name__)
@@ -342,17 +343,52 @@ def mark_woo_return_refunded_from_order(
                     reason="Zwrot produktow (Woo)", return_id=row.id,
                 )
             add_return_status_log(
-                db,
-                row.id,
-                RETURN_STATUS_COMPLETED,
-                "Zwrot pieniedzy wykryty w sklepie."
-                + ("" if ours else " Korekte faktury wystaw recznie w wFirma."),
+                db, row.id, RETURN_STATUS_COMPLETED, "Zwrot pieniedzy wykryty w sklepie."
             )
-            settled.append(row.id)
+            settled.append(row)
         if not settled:
             return {"ok": False, "error": "partial_refund"}
-        active_logger.info("Woo reconcile order=%s returns=%s", order_id, settled)
-        return {"ok": True, "return_id": settled[0]}
+        manual = [
+            row for row in settled
+            if not any(refund_marker(row.id) in str(item.get("reason")) for item in refunds)
+        ]
+        if manual:
+            _correct_manual_refund(
+                db, order, rows, manual,
+                money(order.payment_done) if whole_order else refunded,
+            )
+        active_logger.info("Woo reconcile order=%s returns=%s", order_id, [row.id for row in settled])
+        return {"ok": True, "return_id": settled[0].id}
+
+
+def _correct_manual_refund(db, order: Order, rows, manual, refunded: Decimal) -> None:
+    """Korekta zwrotu zrobionego w panelu sklepu.
+
+    Tylko gdy oddana kwota to dokladnie towar ze zwrotow albo towar z dostawa. Przy
+    innej nie wiadomo, co poprawic na fakturze, wiec decyduje czlowiek.
+    """
+    if not order.wfirma_invoice_id:
+        return
+    amounts = [row.refunded_amount for row in rows if row.refund_processed]
+    last = manual[-1]
+    delivery = _delivery_to_refund(db, order, last)
+    rest = None if None in amounts else refunded - sum(amounts)
+    if rest is None or rest not in (0, delivery):
+        note = (
+            f"Sklep oddal {refunded} PLN, a to nie jest wartosc towaru ze zwrotu "
+            "ani towaru z dostawa. Korekte faktury wystaw recznie w wFirma."
+        )
+        for row in manual:
+            add_return_status_log(db, row.id, row.status, note)
+        send_critical_alert("Korekta do wystawienia recznie", f"Zamowienie {order.order_id}. {note}")
+        return
+    last.refunded_delivery = rest > 0
+    for row in manual:
+        queue_correction(
+            db, order, CORRECTION_RETURN,
+            reason="Zwrot produktow (sklep)", return_id=row.id,
+            include_delivery=row is last and rest > 0,
+        )
 
 
 __all__ = [
