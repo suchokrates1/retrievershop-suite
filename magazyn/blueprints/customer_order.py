@@ -8,11 +8,12 @@ Strona zamowienia z danymi, trackingiem, faktura.
 import logging
 from datetime import datetime, timezone
 
-from flask import Blueprint, render_template, abort, Response
+from flask import Blueprint, render_template, abort, request, Response
 
 from ..db import get_session
 from ..models.orders import Order, OrderStatusLog
 from ..models.returns import Return
+from ..services.invoice_corrections import issued_correction, order_corrections
 from ..services.tracking import get_tracking_url
 from ..status_config import (
     CUSTOMER_STATUS_DISPLAY as CUSTOMER_STATUS_MAP_CONFIG,
@@ -181,8 +182,9 @@ def customer_order_page(token):
             "date_add": _unix_to_datetime(order.date_add),
             "wfirma_invoice_id": order.wfirma_invoice_id,
             "wfirma_invoice_number": order.wfirma_invoice_number,
-            "wfirma_correction_id": order.wfirma_correction_id,
-            "wfirma_correction_number": order.wfirma_correction_number,
+            "corrections": [
+                row for row in order_corrections(db, order.order_id) if row.wfirma_id
+            ],
         }
 
         return render_template("customer/order_status.html", **context)
@@ -223,18 +225,22 @@ def customer_correction_pdf(token):
 
     with get_session() as db:
         order = db.query(Order).filter(Order.customer_token == token).first()
-        if not order or not order.wfirma_correction_id:
+        correction = (
+            issued_correction(db, order.order_id, request.args.get("id", type=int))
+            if order else None
+        )
+        if correction is None:
             abort(404)
 
         try:
             from ..wfirma_api import WFirmaClient, download_invoice_pdf
             client = WFirmaClient.from_settings()
-            pdf_data = download_invoice_pdf(client, order.wfirma_correction_id)
+            pdf_data = download_invoice_pdf(client, correction.wfirma_id)
         except Exception as exc:
-            logger.error("Blad pobierania PDF korekty klienta %s: %s", order.wfirma_correction_number, exc)
+            logger.error("Blad pobierania PDF korekty klienta %s: %s", correction.wfirma_number, exc)
             abort(500)
 
-        safe_nr = (order.wfirma_correction_number or "korekta").replace("/", "_").replace("\\", "_")
+        safe_nr = (correction.wfirma_number or "korekta").replace("/", "_").replace("\\", "_")
         return Response(
             pdf_data,
             mimetype="application/pdf",

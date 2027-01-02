@@ -10,7 +10,6 @@ Moduly:
 from .client import WFirmaClient
 from .invoices import (
     create_invoice,
-    create_correction_invoice,
     download_invoice_pdf,
     find_invoice,
     get_invoice,
@@ -20,7 +19,6 @@ from .contractors import find_contractor, create_contractor, find_or_create_cont
 __all__ = [
     "WFirmaClient",
     "create_invoice",
-    "create_correction_invoice",
     "download_invoice_pdf",
     "find_invoice",
     "get_invoice",

@@ -15,6 +15,7 @@ from magazyn.services.invoice_service import (
     generate_and_send_invoice,
     generate_correction_invoice,
 )
+from magazyn.services.notification_delivery import DeliveryResult
 from magazyn.wfirma_api.client import WFirmaClient, WFirmaError, WFirmaUncertainError
 
 ORDER_ID = "allegro_faktura-1"
@@ -55,7 +56,7 @@ class FakeWFirma:
             invoice_id = url.rsplit("/", 1)[1]
             found = [
                 doc | {"invoicecontents": {
-                    str(i): {"invoicecontent": {"id": i + 1, **row["invoicecontent"]}}
+                    str(i): {"invoicecontent": {"id": int(doc["id"]) * 100 + i, **row["invoicecontent"]}}
                     for i, row in enumerate(doc["invoicecontents"])
                 }}
                 for doc in self.documents if doc["id"] == invoice_id
@@ -79,7 +80,7 @@ def wfirma(app, monkeypatch):
     monkeypatch.setattr(
         "magazyn.allegro_api.invoices.upload_invoice_to_allegro", MagicMock()
     )
-    sent = MagicMock(return_value=MagicMock(success=True, channel="email", error=None))
+    sent = MagicMock(return_value=DeliveryResult(success=True, channel="smtp"))
     monkeypatch.setattr("magazyn.services.email_service.send_invoice_email", sent)
     monkeypatch.setattr("magazyn.services.email_service.send_invoice_correction", sent)
     with get_session() as db:
@@ -94,6 +95,7 @@ def wfirma(app, monkeypatch):
         )
         order.products = [OrderProduct(name="Szelki", quantity=1, price_brutto=Decimal("199"))]
         db.add(order)
+    fake.sent = sent
     return fake
 
 

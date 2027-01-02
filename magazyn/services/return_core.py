@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from sqlalchemy import desc
+from sqlalchemy import and_, desc, func, or_
 
 from ..db import get_session
 from ..domain.returns import (
@@ -26,10 +26,58 @@ from .return_notifications import get_order_products_summary
 
 logger = logging.getLogger(__name__)
 
+SELF_SHIPPED_EXPIRY_DAYS = 45
+
 
 def add_return_status_log(db, return_id: int, status: str, notes: str = None) -> None:
     """Dodaj wpis do historii statusow zwrotu."""
     db.add(ReturnStatusLog(return_id=return_id, status=status, notes=notes))
+
+
+def find_return(
+    db, order_id: str, return_id: Optional[int] = None, *, lock: bool = False
+) -> Optional[Return]:
+    """Zwrot do obslugi: wskazany, a bez wskazania pierwszy nierozliczony.
+
+    ``lock`` blokuje wszystkie zwroty zamowienia do konca transakcji.
+    """
+    query = db.query(Return).filter(Return.order_id == order_id).order_by(Return.id)
+    if lock:
+        query = query.populate_existing().with_for_update()
+    rows = query.all()
+    if return_id:
+        return next((row for row in rows if row.id == int(return_id)), None)
+    active = [row for row in rows if row.status != RETURN_STATUS_CANCELLED]
+    unsettled = [row for row in active if not row.refund_processed]
+    if unsettled:
+        return unsettled[0]
+    return (active or rows or [None])[-1]
+
+
+def _return_to_update(
+    db, order_id: str, allegro_return_id: Optional[str], woo_withdrawal_id: Optional[str]
+) -> Optional[Return]:
+    """Zwrot, ktorego dotyczy zgloszenie. ``None``: to nowy zwrot.
+
+    Zgloszenie z wlasnym numerem dolacza najwyzej do nierozliczonego zwrotu bez numeru.
+    """
+    rows = db.query(Return).filter(Return.order_id == order_id).order_by(Return.id.desc()).all()
+    withdrawal = str(woo_withdrawal_id) if woo_withdrawal_id else None
+    for row in rows:
+        if withdrawal and row.woo_withdrawal_id == withdrawal:
+            return row
+        if allegro_return_id and row.allegro_return_id == allegro_return_id:
+            return row
+    active = [row for row in rows if row.status != RETURN_STATUS_CANCELLED]
+    if not withdrawal and not allegro_return_id:
+        return active[0] if active else None
+    return next(
+        (
+            row for row in active
+            if not row.refund_processed and not row.woo_withdrawal_id and not row.allegro_return_id
+        ),
+        None,
+    )
 
 
 def create_return_from_order(
@@ -55,15 +103,7 @@ def create_return_from_order(
             active_logger.error("create_return_from_order: brak zamowienia %s", order_id)
             return None
 
-        existing = None
-        if woo_withdrawal_id:
-            existing = (
-                db.query(Return)
-                .filter(Return.woo_withdrawal_id == str(woo_withdrawal_id))
-                .first()
-            )
-        if existing is None:
-            existing = db.query(Return).filter(Return.order_id == order_id).first()
+        existing = _return_to_update(db, order_id, allegro_return_id, woo_withdrawal_id)
         if existing:
             updated = False
             if tracking_number and existing.return_tracking_number != tracking_number:
@@ -78,7 +118,12 @@ def create_return_from_order(
             if woo_withdrawal_id and existing.woo_withdrawal_id != str(woo_withdrawal_id):
                 existing.woo_withdrawal_id = str(woo_withdrawal_id)
                 updated = True
-            if status and existing.status != status:
+            # Zwrotu rozliczonego ani juz nadanego nie cofamy do wczesniejszego etapu.
+            if (
+                status
+                and status not in (existing.status, RETURN_STATUS_PENDING)
+                and not existing.refund_processed
+            ):
                 existing.status = status
                 add_return_status_log(
                     db,
@@ -139,18 +184,27 @@ def create_return_from_order(
 
 
 def expire_stale_returns(*, log: Optional[logging.Logger] = None) -> Dict[str, int]:
-    """Zamknij zwroty bez nadanej paczki po 16 dniach od zgloszenia."""
+    """Zamknij zwroty bez nadanej paczki po 16 dniach od zgloszenia.
+
+    Paczka nadana przez klienta na wlasna reke nie ma u nas numeru, wiec czeka dluzej.
+    """
     from .order_status import add_order_status
 
     active_logger = log or logger
     stats = {"expired": 0, "errors": 0}
-    cutoff = datetime.utcnow() - timedelta(days=16)
+    now = datetime.utcnow()
 
     with get_session() as db:
         stale_returns = db.query(Return).filter(
             Return.status == RETURN_STATUS_PENDING,
             Return.return_tracking_number.is_(None),
-            Return.created_at < cutoff,
+            or_(
+                and_(
+                    func.coalesce(Return.return_ship_method, "") != "self",
+                    Return.created_at < now - timedelta(days=16),
+                ),
+                Return.created_at < now - timedelta(days=SELF_SHIPPED_EXPIRY_DAYS),
+            ),
         ).all()
 
         for return_record in stale_returns:
@@ -160,8 +214,13 @@ def expire_stale_returns(*, log: Optional[logging.Logger] = None) -> Dict[str, i
                     db,
                     return_record.id,
                     RETURN_STATUS_CANCELLED,
-                    "Zwrot wygasl - brak nadania przesylki w ciagu 16 dni od zgloszenia",
+                    "Zwrot wygasl - brak paczki w terminie od zgloszenia",
                 )
+                db.flush()
+                stats["expired"] += 1
+                other = find_return(db, return_record.order_id)
+                if other and other.status != RETURN_STATUS_CANCELLED:
+                    continue
                 add_order_status(
                     db,
                     return_record.order_id,
@@ -169,9 +228,8 @@ def expire_stale_returns(*, log: Optional[logging.Logger] = None) -> Dict[str, i
                     allow_backwards=True,
                     notes="Zwrot wygasl (brak nadania w terminie) - przywrocono status zakonczonego zamowienia",
                 )
-                stats["expired"] += 1
                 active_logger.info(
-                    "Zwrot #%s (zamowienie %s) wygasl - brak nadania w 16 dni",
+                    "Zwrot #%s (zamowienie %s) wygasl - brak paczki w terminie",
                     return_record.id,
                     return_record.order_id,
                 )
@@ -304,6 +362,7 @@ __all__ = [
     "add_return_status_log",
     "create_return_from_order",
     "expire_stale_returns",
+    "find_return",
     "get_return_by_order_id",
     "get_returns_list",
     "mark_return_as_not_collected",

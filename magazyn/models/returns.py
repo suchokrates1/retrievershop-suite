@@ -1,6 +1,6 @@
 """Modele zwrotow."""
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import relationship
 
 from .base import Base
@@ -35,6 +35,8 @@ class Return(Base):
     messenger_notified = Column(Boolean, default=False, nullable=False)
     stock_restored = Column(Boolean, default=False, nullable=False)
     refund_processed = Column(Boolean, default=False, nullable=False)
+    refunded_amount = Column(Numeric(10, 2), nullable=True)
+    refunded_delivery = Column(Boolean, nullable=True)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())

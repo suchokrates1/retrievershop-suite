@@ -12,6 +12,7 @@ from ..models.returns import Return
 from .order_status import add_order_status
 from .return_core import (
     create_return_from_order,
+    find_return,
     mark_return_as_delivered,
     order_package_never_shipped,
 )
@@ -31,9 +32,11 @@ class OrderReturnActionResult:
     payload: dict[str, Any] = field(default_factory=dict)
 
 
-def restore_return_stock_for_order(order_id: str) -> OrderReturnActionResult:
+def restore_return_stock_for_order(
+    order_id: str, return_id: int | None = None
+) -> OrderReturnActionResult:
     with get_session() as db:
-        return_record = db.query(Return).filter(Return.order_id == order_id).first()
+        return_record = find_return(db, order_id, return_id)
 
         if not return_record:
             return OrderReturnActionResult(
@@ -110,9 +113,11 @@ def create_manual_return_for_order(
     )
 
 
-def mark_return_delivered_for_order(order_id: str) -> OrderReturnActionResult:
+def mark_return_delivered_for_order(
+    order_id: str, return_id: int | None = None
+) -> OrderReturnActionResult:
     with get_session() as db:
-        return_record = db.query(Return).filter(Return.order_id == order_id).first()
+        return_record = find_return(db, order_id, return_id)
 
         if not return_record:
             return OrderReturnActionResult(
@@ -138,9 +143,14 @@ def mark_return_delivered_for_order(order_id: str) -> OrderReturnActionResult:
         )
 
 
-def refund_eligibility_for_order(order_id: str) -> dict[str, Any]:
-    eligible, message, details = check_refund_eligibility(order_id)
+def refund_eligibility_for_order(order_id: str, return_id: int | None = None) -> dict[str, Any]:
+    eligible, message, details = check_refund_eligibility(order_id, return_id)
     return {"eligible": eligible, "message": message, "details": details}
+
+
+def _return_id(form_data: Mapping[str, Any], json_payload: Mapping[str, Any]) -> int | None:
+    value = str(form_data.get("return_id") or json_payload.get("return_id") or "")
+    return int(value) if value.isdigit() else None
 
 
 def process_refund_for_order(
@@ -153,10 +163,11 @@ def process_refund_for_order(
     if not confirm:
         return OrderReturnActionResult("Operacja wymaga potwierdzenia", "error")
 
+    return_id = _return_id(form_data, json_payload)
     expected_return_id = form_data.get("allegro_return_id") or json_payload.get("allegro_return_id")
 
     with get_session() as db:
-        return_record = db.query(Return).filter(Return.order_id == order_id).first()
+        return_record = find_return(db, order_id, return_id)
 
         if not return_record:
             return OrderReturnActionResult(
@@ -170,7 +181,7 @@ def process_refund_for_order(
                 "error",
             )
 
-    eligible, check_message, _ = check_refund_eligibility(order_id)
+    eligible, check_message, _ = check_refund_eligibility(order_id, return_id)
     if not eligible:
         return OrderReturnActionResult(
             f"Zwrot nie kwalifikuje sie: {check_message}",
@@ -183,6 +194,8 @@ def process_refund_for_order(
         order_id=order_id,
         delivery_cost_covered=delivery_cost_covered,
         reason=reason,
+        return_id=return_id,
+        shown_amount=form_data.get("shown_amount"),
     )
 
     if success:
@@ -203,9 +216,10 @@ def process_bank_transfer_refund_for_order(
     if not confirm:
         return OrderReturnActionResult("Operacja wymaga potwierdzenia", "error")
 
+    return_id = _return_id(form_data, json_payload)
     expected_return_id = form_data.get("allegro_return_id") or json_payload.get("allegro_return_id")
     with get_session() as db:
-        return_record = db.query(Return).filter(Return.order_id == order_id).first()
+        return_record = find_return(db, order_id, return_id)
         if not return_record:
             return OrderReturnActionResult(
                 "Nie znaleziono zwrotu dla tego zamowienia",
@@ -233,6 +247,7 @@ def process_bank_transfer_refund_for_order(
         reason=form_data.get("reason") or json_payload.get("reason") or "",
         delivery_cost_covered=delivery_cost_covered,
         already_sent=already_sent,
+        return_id=return_id,
     )
     if success:
         return OrderReturnActionResult(message, "success", payload=payload or {})

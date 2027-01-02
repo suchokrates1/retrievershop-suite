@@ -292,17 +292,8 @@ def build_refund_line_items(
     if not checkout_lines:
         return None, 0.0, "PLN", "Brak pozycji w checkout-form"
 
-    by_offer: Dict[str, Dict[str, Any]] = {}
-    by_name: Dict[str, Dict[str, Any]] = {}
-    for line in checkout_lines:
-        offer_id = _normalize_offer_id((line.get("offer") or {}).get("id"))
-        name = _normalize_item_name((line.get("offer") or {}).get("name"))
-        if offer_id:
-            by_offer[offer_id] = line
-        if name:
-            by_name[name] = line
-
-    payload: List[Dict[str, Any]] = []
+    left = {line["id"]: int(line.get("quantity", 1) or 1) for line in checkout_lines}
+    refunded: Dict[str, int] = {}
     total_amount = 0.0
     currency = "PLN"
 
@@ -313,55 +304,58 @@ def build_refund_line_items(
             or return_item.get("auction_id")
         )
         name = _normalize_item_name(return_item.get("name"))
-        quantity = int(return_item.get("quantity", 1) or 1)
-
-        checkout_line = by_offer.get(offer_id) if offer_id else None
-        if checkout_line is None and name:
-            checkout_line = by_name.get(name)
-        if checkout_line is None:
+        matching = [
+            line for line in checkout_lines
+            if offer_id and _normalize_offer_id((line.get("offer") or {}).get("id")) == offer_id
+        ] or [
+            line for line in checkout_lines
+            if name and _normalize_item_name((line.get("offer") or {}).get("name")) == name
+        ]
+        if not matching:
             label = return_item.get("name") or offer_id or "nieznana pozycja"
             return None, 0.0, currency, f"Nie znaleziono pozycji checkout dla zwrotu: {label}"
 
-        ordered_qty = int(checkout_line.get("quantity", 1) or 1)
-        refund_qty = min(max(quantity, 1), ordered_qty)
-        payload.append(
-            {
-                "id": checkout_line["id"],
-                "type": "QUANTITY",
-                "quantity": refund_qty,
-            }
-        )
+        # Ta sama oferta moze byc w zamowieniu w kilku liniach.
+        quantity = max(int(return_item.get("quantity", 1) or 1), 1)
+        for line in matching:
+            taken = min(quantity, left[line["id"]])
+            if not taken:
+                continue
+            left[line["id"]] -= taken
+            quantity -= taken
+            refunded[line["id"]] = refunded.get(line["id"], 0) + taken
+            price = line.get("price") or return_item.get("price") or {}
+            currency = price.get("currency", currency) or currency
+            total_amount += float(price.get("amount", 0) or 0) * taken
 
-        price = return_item.get("price") or checkout_line.get("price") or {}
-        amount = float(price.get("amount", 0) or 0)
-        currency = price.get("currency", currency) or currency
-        total_amount += amount * refund_qty
+    payload = [
+        {"id": line_id, "type": "QUANTITY", "quantity": quantity}
+        for line_id, quantity in refunded.items()
+    ]
+    return payload, round(total_amount, 2), currency, None
 
-    return payload, total_amount, currency, None
+
+def _delivery_cost(checkout_data: Dict[str, Any]) -> float:
+    cost = (checkout_data.get("delivery") or {}).get("cost") or {}
+    return float(cost.get("amount", 0) or 0)
 
 
 def build_partial_refund_details(
     return_items: List[Dict[str, Any]],
     checkout_data: Dict[str, Any],
-    *,
-    delivery_cost_covered: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Wylicz kwote i pozycje zwrotu na podstawie faktycznie zwracanych produktow."""
-    line_items, total_amount, currency, error = build_refund_line_items(return_items, checkout_data)
+    """Kwota i pozycje zwrotu dla zwracanych produktow.
+
+    ``total_amount`` to ``items_amount`` (towar) razem z ``delivery_amount``.
+    """
+    line_items, items_amount, currency, error = build_refund_line_items(return_items, checkout_data)
     if error:
         return None, error
     if not line_items:
         return None, "Brak pozycji do zwrotu"
 
-    delivery = checkout_data.get("delivery") or {}
-    delivery_cost = delivery.get("cost") or {}
-    delivery_amount = float(delivery_cost.get("amount", 0) or 0)
-    order_line_count = len(checkout_data.get("lineItems") or [])
-    is_partial = len(return_items) < order_line_count
-
-    if delivery_cost_covered and delivery_amount > 0:
-        total_amount += delivery_amount
-
+    delivery_amount = _delivery_cost(checkout_data)
+    ordered = sum(int(line.get("quantity", 1) or 1) for line in checkout_data["lineItems"])
     returned_items = [
         {
             "name": item.get("name"),
@@ -372,45 +366,39 @@ def build_partial_refund_details(
     ]
 
     return {
-        "total_amount": total_amount,
+        "total_amount": round(items_amount + delivery_amount, 2),
+        "items_amount": items_amount,
         "delivery_amount": delivery_amount,
         "currency": currency,
         "line_items": line_items,
-        "is_partial": is_partial,
+        "is_partial": sum(line["quantity"] for line in line_items) < ordered,
         "returned_items": returned_items,
         "items": returned_items,
     }, None
 
 
 def build_checkout_refund_details(checkout_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Wylicz szczegoly refundu bez Customer Returns API."""
+    """Kwota zwrotu calego zamowienia (zwrot bez listy pozycji)."""
     payment = checkout_data.get("payment") or {}
-    summary = checkout_data.get("summary") or {}
-    delivery = checkout_data.get("delivery") or {}
-
-    total_to_pay = summary.get("totalToPay") or payment.get("paidAmount") or {}
-    delivery_cost = delivery.get("cost") or {}
-
+    total_to_pay = (checkout_data.get("summary") or {}).get("totalToPay") or payment.get("paidAmount") or {}
     total_amount = float(total_to_pay.get("amount", 0) or 0)
-    delivery_amount = float(delivery_cost.get("amount", 0) or 0)
-    currency = (
-        total_to_pay.get("currency")
-        or delivery_cost.get("currency")
-        or "PLN"
-    )
-
+    delivery_amount = _delivery_cost(checkout_data)
+    lines = checkout_data.get("lineItems") or []
     if total_amount <= 0:
-        for item in checkout_data.get("lineItems") or []:
-            price = (item.get("price") or {}).get("amount")
-            if price is None:
-                continue
-            total_amount += float(price) * int(item.get("quantity", 1) or 1)
+        total_amount = delivery_amount + sum(
+            float((line.get("price") or {}).get("amount") or 0) * int(line.get("quantity", 1) or 1)
+            for line in lines
+        )
 
     return {
-        "total_amount": total_amount,
+        "total_amount": round(total_amount, 2),
+        "items_amount": round(total_amount - delivery_amount, 2),
         "delivery_amount": delivery_amount,
-        "currency": currency,
-        "items": checkout_data.get("lineItems") or [],
+        "currency": total_to_pay.get("currency") or "PLN",
+        "line_items": None,
+        "is_partial": False,
+        "returned_items": [],
+        "items": lines,
     }
 
 

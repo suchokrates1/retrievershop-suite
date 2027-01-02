@@ -10,6 +10,7 @@ MODEL_MODULES = (
     "magazyn.models.allegro_ads_panel",
     "magazyn.models.messages",
     "magazyn.models.orders",
+    "magazyn.models.invoices",
     "magazyn.models.price_reports",
     "magazyn.models.printing",
     "magazyn.models.products",

@@ -1,3 +1,4 @@
+import time
 from decimal import Decimal
 
 from magazyn.db import get_session
@@ -13,7 +14,7 @@ def test_refresh_order_profit_cache_persists_incomplete_allegro_order(app, monke
                 order_id="allegro_cache_1",
                 external_order_id="ext-cache-1",
                 platform="allegro",
-                date_add=1,
+                date_add=int(time.time()),
                 payment_done=Decimal("100.00"),
                 delivery_method="InPost",
                 payment_method_cod=False,

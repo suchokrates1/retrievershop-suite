@@ -9,7 +9,7 @@ Endpointy:
 """
 import logging
 from datetime import date
-from typing import Optional
+from typing import Iterable, Optional
 
 from .client import WFirmaClient, WFirmaError, WFirmaUncertainError
 
@@ -220,8 +220,11 @@ def find_document_by_description(
     description: str,
     *,
     parent_id: Optional[int] = None,
+    exclude: Iterable[int] = (),
 ) -> Optional[dict]:
     """Znajdz dokument po opisie: fakture albo korekte do ``parent_id``.
+
+    ``exclude``: id dokumentow, ktore juz znamy.
 
     Sluzy do sprawdzenia, czy przerwane wystawienie jednak sie udalo. Wynik,
     ktorego nie da sie jednoznacznie ocenic, konczy sie wyjatkiem: lepiej nie
@@ -253,12 +256,15 @@ def find_document_by_description(
     else:
         rows = [invoices[key] for key in invoices if key != "parameters"]
 
+    known = {int(document_id) for document_id in exclude}
     for row in rows:
         invoice = row.get("invoice") or {}
         if (invoice.get("description") or "").strip() != description.strip():
             raise WFirmaUncertainError(
                 f"Sprawdz w wFirma, czy istnieje dokument z opisem: {description}"
             )
+        if int(invoice.get("id") or 0) in known:
+            continue
         is_correction = invoice.get("type") == "correction"
         if is_correction != (parent_id is not None):
             continue
@@ -304,120 +310,76 @@ def get_invoice(client: WFirmaClient, invoice_id: int) -> dict:
     return invoices[first_key].get("invoice", {})
 
 
-def create_correction_invoice(
-    client: WFirmaClient,
-    *,
-    original_invoice_id: int,
-    corrected_items: Optional[list[dict]] = None,
-    description: str = "",
-    payment_method: str = "transfer",
-) -> dict:
+def _records(data, name: str) -> list[dict]:
+    """Lista rekordow z odpowiedzi wFirma (slownik z kluczami "0", "1" albo lista)."""
+    data = data or {}
+    if isinstance(data, dict):
+        keys = sorted((key for key in data if key != "parameters"), key=lambda key: int(key))
+        data = [data[key] for key in keys]
+    return [row[name] for row in data if row.get(name)]
+
+
+def _parent_id(content: dict):
+    value = content.get("parent_id") or (content.get("parent") or {}).get("id")
+    return int(value) if value and int(value) else None
+
+
+def current_lines(
+    client: WFirmaClient, invoice_id: int, correction_ids: list[int]
+) -> tuple[dict, list[dict]]:
+    """Faktura i jej pozycje po dotychczasowych korektach (wyzerowane maja ilosc 0).
+
+    Kolejna korekta musi wskazywac id pozycji z ostatniej korekty, a pozycje,
+    ktorych korekta nie wymienia, zostaja bez zmian.
     """
-    Wystaw korekte do faktury/rachunku w wFirma.
-
-    Jesli corrected_items jest None, tworzy korekte zerujaca
-    (wszystkie pozycje na count=0).
-
-    Jesli corrected_items jest podane, koryguje TYLKO wymienione pozycje.
-
-    Parameters
-    ----------
-    client : WFirmaClient
-        Klient API.
-    original_invoice_id : int
-        ID oryginalnej faktury do skorygowania.
-    corrected_items : list[dict], optional
-        Lista skorygowanych pozycji. Kazdy element:
-        {"original_content_id": int, "count": int/float, "name": str (opcjonalnie)}
-        count = nowa ilosc po korekcie (0 = pelny zwrot pozycji).
-        name = opcjonalna nowa nazwa pozycji (np. zmiana wariantu).
-        Jesli None - korekta zerujaca (count=0 dla WSZYSTKICH pozycji).
-    description : str
-        Opis korekty (np. "Zwrot pelny zamowienia #12345").
-    payment_method : str
-        Metoda platnosci. Domyslnie "transfer".
-
-    Returns
-    -------
-    dict
-        {"invoice_id": int, "invoice_number": str, "total": float}
-    """
-    original = get_invoice(client, original_invoice_id)
-    original_type = original.get("type", "bill")
-
-    # Typ korekty odpowiada typowi oryginalu
-    correction_type = original_type if original_type in ("bill", "normal") else "bill"
-
-    # Buduj pozycje korekty
-    contents_data = original.get("invoicecontents", {})
-    original_contents = []
-    for k in sorted(contents_data):
-        if k == "parameters":
-            continue
-        content = contents_data[k].get("invoicecontent", {})
-        if content:
-            original_contents.append(content)
-
-    if not original_contents:
-        raise WFirmaError(
-            f"Faktura id={original_invoice_id} nie ma pozycji do korekty"
-        )
-
-    # Mapowanie zmian: original_content_id -> nowy count / opcjonalna nazwa
-    count_map = {}
-    name_map = {}
-    if corrected_items is not None:
-        for item in corrected_items:
-            content_key = int(item["original_content_id"])
-            count_map[content_key] = item["count"]
-            if item.get("name"):
-                name_map[content_key] = item["name"]
-
-    invoice_contents = []
-    for content in original_contents:
-        content_id = int(content["id"])
-
-        if corrected_items is not None:
-            # Selektywna korekta - uwzgledniaj TYLKO pozycje z corrected_items
-            if content_id not in count_map:
+    original = get_invoice(client, invoice_id)
+    lines = [dict(row) for row in _records(original.get("invoicecontents"), "invoicecontent")]
+    if not lines:
+        raise WFirmaError(f"Faktura id={invoice_id} nie ma pozycji do korekty")
+    for correction_id in correction_ids:
+        untouched = list(lines)
+        correction = get_invoice(client, correction_id)
+        for row in _records(correction.get("invoicecontents"), "invoicecontent"):
+            parent = _parent_id(row)
+            replaced = next(
+                (line for line in untouched if int(line["id"]) == parent), None
+            ) or next(
+                (
+                    line for line in untouched
+                    if line["name"] == row["name"] and line["price"] == row["price"]
+                ),
+                None,
+            )
+            if replaced is None:
+                lines.append(dict(row))
                 continue
-            new_count = count_map[content_id]
-        else:
-            # Korekta zerujaca - wszystkie pozycje na 0
-            new_count = 0
+            untouched.remove(replaced)
+            lines[lines.index(replaced)] = replaced | row
+    return original, lines
 
-        ic = {
-            "name": name_map.get(content_id, content["name"]),
-            "count": new_count,
-            "price": content["price"],
-            "unit": content.get("unit", "szt."),
-            "vat_code": content.get("vat_code", {"id": 233}),
-            "parent": {"id": content_id},
-        }
 
-        invoice_contents.append({"invoicecontent": ic})
-
-    if not invoice_contents:
-        raise WFirmaError("Brak pozycji do korekty po filtrowaniu")
-
-    invoice_data = {
+def add_correction(
+    client: WFirmaClient, original: dict, contents: list[dict], description: str
+) -> dict:
+    """Wystaw korekte do faktury ``original``. Pozycje niewymienione zostaja bez zmian."""
+    if not contents:
+        raise WFirmaError("Brak pozycji do korekty")
+    original_type = original.get("type", "bill")
+    created = add_invoice(client, {
         "invoices": [{
             "invoice": {
                 "type": "correction",
-                "correction_type": correction_type,
-                "paymentmethod": payment_method,
+                "correction_type": original_type if original_type in ("bill", "normal") else "bill",
+                "paymentmethod": "transfer",
                 "description": description,
                 "schema": "normal",
-                "parent": {"id": original_invoice_id},
-                "invoicecontents": invoice_contents,
+                "parent": {"id": int(original["id"])},
+                "invoicecontents": [{"invoicecontent": content} for content in contents],
             }
         }]
-    }
-
-    created = add_invoice(client, invoice_data)
+    })
     logger.info(
         "Utworzono korekte wFirma: %s (id=%s, total=%.2f, do faktury id=%s)",
-        created["invoice_number"], created["invoice_id"], created["total"],
-        original_invoice_id,
+        created["invoice_number"], created["invoice_id"], created["total"], original["id"],
     )
     return created

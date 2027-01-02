@@ -6,6 +6,7 @@ Pokrywaja:
 - get_purchase_cost_for_order() - koszt zakupu zamowienia
 - calculate_order_profit() - pelen rozklad zysku
 """
+import time
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -329,6 +330,7 @@ class TestCalculateOrderProfit:
         order = MagicMock()
         order.payment_done = "200.00"
         order.order_id = "order-estimated-shipping"
+        order.date_add = int(time.time())
         order.delivery_method = "InPost"
         order.external_order_id = "ext-estimated-shipping"
         order.real_profit_allegro_fees = None

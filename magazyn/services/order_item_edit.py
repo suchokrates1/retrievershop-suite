@@ -344,7 +344,7 @@ def edit_order_item_variant(
     if correction_number:
         parts.append(f"korekta: {correction_number}")
     elif correction_errors:
-        parts.append("uwaga: nie udało się wystawić korekty")
+        parts.append("uwaga: nie udało się wystawić korekty, system ponowi próbę")
 
     return OrderItemEditResult(
         ". ".join(parts) + ".",

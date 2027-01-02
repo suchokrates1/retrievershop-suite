@@ -188,6 +188,8 @@ def _update_existing_return(db, existing: Return, return_data: dict, allegro_sta
         RETURN_STATUS_COMPLETED,
         RETURN_STATUS_CANCELLED,
     }
+    if existing.refund_processed and new_status != RETURN_STATUS_COMPLETED:
+        new_status = existing.status
     if existing.status != new_status and new_status in allowed_statuses:
         old_status = existing.status
         existing.status = new_status

@@ -246,6 +246,17 @@
                     {% if return_info %}
                     {# === SEKCJA ZWROTU === #}
                     <div class="return-section mb-4">
+                        {% if order_returns|length > 1 %}
+                        <nav class="flex flex-wrap gap-2 mb-3" aria-label="Zwroty tego zamówienia">
+                            {% for item in order_returns %}
+                            <a href="{{ url_for('orders.order_detail', order_id=order.order_id, return_id=item.id) }}"
+                               class="btn btn-sm {% if item.id == return_info.id %}btn-primary{% else %}btn-outline{% endif %}"
+                               {% if item.id == return_info.id %}aria-current="true"{% endif %}>
+                                Zwrot {{ loop.index }}: {{ item.status_text }}{% if item.refund_processed %}, rozliczony{% endif %}
+                            </a>
+                            {% endfor %}
+                        </nav>
+                        {% endif %}
                         <div class="alert alert-error mb-3">
                             <div>
                                 <h6 class="mb-2 font-semibold"><i class="bi bi-arrow-return-left"></i> Zwrot w toku</h6>
@@ -312,6 +323,7 @@
                             {% if return_info.can_mark_delivered %}
                             <form action="{{ url_for('orders.mark_return_delivered', order_id=order.order_id) }}" method="POST" class="inline ml-2">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="return_id" value="{{ return_info.id }}">
                                 <button type="submit" class="btn btn-outline btn-info btn-sm" onclick="return confirm('{% if return_info.never_shipped %}Paczka nie opuscila magazynu — oznaczyc zwrot jako odebrany?{% else %}Oznaczyc paczke zwrotna jako odebrana?{% endif %}')">
                                     <i class="bi bi-box-seam"></i> Oznacz jako odebrany
                                 </button>
@@ -319,6 +331,7 @@
                             {% endif %}
                             <form action="{{ url_for('orders.restore_return_stock', order_id=order.order_id) }}" method="POST" class="inline ml-2">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="return_id" value="{{ return_info.id }}">
                                 <button type="submit" class="btn btn-outline btn-success btn-sm" onclick="return confirm('Przywrocic stan magazynowy dla tego zwrotu?')">
                                     <i class="bi bi-arrow-counterclockwise"></i> Przywroc stan
                                 </button>
@@ -821,26 +834,37 @@
             </div>
             {% endif %}
 
-            {# Korekta faktury wFirma #}
-            {% if wfirma_correction_id %}
+            {# Korekty faktury wFirma #}
+            {% if corrections %}
             <div class="card bg-base-200 shadow-sm mb-3">
                 <div class="px-4 py-3 font-semibold bg-base-300 rounded-t-2xl">
-                    <i class="bi bi-receipt-cutoff"></i> Korekta faktury
+                    <i class="bi bi-receipt-cutoff"></i> Korekty faktury
                 </div>
                 <div class="card-body">
-                    <p class="mb-2">
-                        <strong>Nr:</strong> {{ wfirma_correction_number }}
-                    </p>
-                    <div class="flex gap-2">
-                        <a href="{{ url_for('orders.download_correction_pdf', order_id=order.order_id) }}"
-                           target="_blank" class="btn btn-outline btn-primary btn-sm">
-                            <i class="bi bi-eye"></i> Podglad
-                        </a>
-                        <a href="{{ url_for('orders.download_correction_pdf', order_id=order.order_id) }}"
-                           download class="btn btn-outline btn-sm">
-                            <i class="bi bi-download"></i> Pobierz
-                        </a>
+                    {% for correction in corrections %}
+                    <div>
+                        <p class="mb-1"><strong>Nr:</strong> {{ correction.wfirma_number or 'jeszcze nie wystawiona' }}</p>
+                        <p class="mb-2 text-sm">{{ correction.reason }}</p>
+                        {% if correction.last_error %}
+                        <p class="mb-2 text-sm text-error" role="alert">
+                            {% if correction.wfirma_id %}Nie wysłano do klienta{% else %}Nie wystawiono{% endif %}:
+                            {{ correction.last_error }}.
+                            {% if correction.attempts < 10 %}System ponowi próbę.{% else %}Wyczerpano próby, sprawdź w wFirma.{% endif %}
+                        </p>
+                        {% endif %}
+                        {% if correction.wfirma_id %}
+                        {% set pdf_url = url_for('orders.download_correction_pdf', order_id=order.order_id, id=correction.id) %}
+                        <div class="flex gap-2">
+                            <a href="{{ pdf_url }}" target="_blank" class="btn btn-outline btn-primary btn-sm">
+                                <i class="bi bi-eye"></i> Podglad
+                            </a>
+                            <a href="{{ pdf_url }}" download class="btn btn-outline btn-sm">
+                                <i class="bi bi-download"></i> Pobierz
+                            </a>
+                        </div>
+                        {% endif %}
                     </div>
+                    {% endfor %}
                 </div>
             </div>
             {% endif %}
@@ -1102,11 +1126,11 @@ details[open] summary::before {
                 <table class="table table-sm">
                     <tr>
                         <td><strong>Kwota do zwrotu:</strong></td>
-                        <td class="text-success font-bold" x-text="details.totalAmount"></td>
+                        <td class="text-success font-bold" x-text="money(amount)"></td>
                     </tr>
                     <tr>
                         <td><strong>Koszt dostawy (opcjonalnie):</strong></td>
-                        <td x-text="details.deliveryAmount"></td>
+                        <td x-text="money(details.deliveryAmount)"></td>
                     </tr>
                     {% if order.platform != 'woocommerce' %}
                     <tr>
@@ -1151,11 +1175,13 @@ details[open] summary::before {
             <form action="{{ url_for('orders.process_refund', order_id=order.order_id) }}" method="POST"
                   @submit="handleSubmit($event)">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="return_id" value="{{ return_info.id }}">
                 <input type="hidden" name="confirm" value="true">
                 <input type="hidden" name="allegro_return_id" value="{{ return_info.allegro_return_id or '' }}">
                 <input type="hidden" name="delivery_cost_covered" :value="deliveryCostCovered ? 'true' : 'false'">
                 <input type="hidden" name="reason" :value="reason">
-                <button type="submit" class="btn btn-error" :disabled="!confirmed || !eligible">
+                <input type="hidden" name="shown_amount" :value="amount.toFixed(2)">
+                <button type="submit" class="btn btn-error" :disabled="!confirmed || !eligible || submitting">
                     <i class="bi bi-currency-exchange"></i> Zwroc pieniadze
                 </button>
             </form>
@@ -1221,7 +1247,7 @@ details[open] summary::before {
             <div class="form-control">
                 <label class="label cursor-pointer justify-start gap-2">
                     <input type="checkbox" class="checkbox" x-model="deliveryCostCovered">
-                    <span class="label-text">Uwzglednij koszt dostawy w korekcie</span>
+                    <span class="label-text">Zwroc i skoryguj takze koszt dostawy</span>
                 </label>
             </div>
             <div class="form-control">
@@ -1247,6 +1273,7 @@ details[open] summary::before {
             <form action="{{ url_for('orders.process_bank_transfer_refund', order_id=order.order_id) }}" method="POST"
                   @submit="handleSubmit($event)">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="return_id" value="{{ return_info.id }}">
                 <input type="hidden" name="confirm" value="true">
                 <input type="hidden" name="allegro_return_id" value="{{ return_info.allegro_return_id or '' }}">
                 <input type="hidden" name="iban" :value="form.iban">
@@ -1256,7 +1283,7 @@ details[open] summary::before {
                 <input type="hidden" name="reason" :value="reason">
                 <input type="hidden" name="delivery_cost_covered" :value="deliveryCostCovered ? 'true' : 'false'">
                 <input type="hidden" name="already_sent" :value="alreadySent ? 'true' : 'false'">
-                <button type="submit" class="btn btn-primary" :disabled="!confirmed || loading">
+                <button type="submit" class="btn btn-primary" :disabled="!confirmed || loading || submitting">
                     <i class="bi bi-check2-circle"></i>
                     <span x-text="alreadySent ? 'Oznacz wykonany + korekta' : 'Zapisz zwrot przelewem'"></span>
                 </button>
@@ -1277,12 +1304,23 @@ document.addEventListener('alpine:init', () => {
         deliveryCostCovered: true,
         reason: '',
         notEligibleReason: '',
+        submitting: false,
         details: {
-            totalAmount: '',
-            deliveryAmount: '',
+            itemsAmount: 0,
+            deliveryAmount: 0,
+            currency: 'PLN',
             allegroStatus: '',
             isPartial: false,
             returnedItems: []
+        },
+
+        // Kwota, ktora zostanie wyslana: zalezy od zaznaczenia dostawy.
+        get amount() {
+            return this.details.itemsAmount + (this.deliveryCostCovered ? this.details.deliveryAmount : 0);
+        },
+
+        money(value) {
+            return value.toFixed(2) + ' ' + this.details.currency;
         },
 
         init() {
@@ -1306,7 +1344,7 @@ document.addEventListener('alpine:init', () => {
             this.confirmed = false;
 
             try {
-                const response = await fetch('{{ url_for("orders.check_refund_eligibility", order_id=order.order_id) }}');
+                const response = await fetch('{{ url_for("orders.check_refund_eligibility", order_id=order.order_id, return_id=return_info.id) }}');
                 const data = await response.json();
 
                 this.checked = true;
@@ -1314,8 +1352,9 @@ document.addEventListener('alpine:init', () => {
 
                 if (data.eligible && data.details) {
                     this.eligible = true;
-                    this.details.totalAmount = data.details.total_amount.toFixed(2) + ' ' + data.details.currency;
-                    this.details.deliveryAmount = data.details.delivery_amount.toFixed(2) + ' ' + data.details.currency;
+                    this.details.itemsAmount = data.details.items_amount;
+                    this.details.deliveryAmount = data.details.delivery_amount;
+                    this.details.currency = data.details.currency;
                     this.details.allegroStatus = data.details.allegro_status;
                     this.details.isPartial = !!data.details.is_partial;
                     this.details.returnedItems = data.details.returned_items || [];
@@ -1341,9 +1380,12 @@ document.addEventListener('alpine:init', () => {
                 alert('Musisz potwierdzić operację!');
                 return;
             }
-            if (!confirm('Czy na pewno chcesz zwrócić ' + this.details.totalAmount + ' klientowi?\n\nTa operacja jest NIEODWRACALNA!')) {
+            if (!confirm('Czy na pewno chcesz zwrócić ' + this.money(this.amount) + ' klientowi?\n\nTa operacja jest NIEODWRACALNA!')) {
                 e.preventDefault();
+                return;
             }
+            // Po wyslaniu: wylaczenie przycisku wczesniej zatrzymaloby formularz.
+            setTimeout(() => { this.submitting = true; }, 0);
         }
     }));
 });
@@ -1362,7 +1404,7 @@ document.addEventListener('alpine:init', () => {
 
         async load() {
             try {
-                const response = await fetch('{{ url_for("orders.check_refund_eligibility", order_id=order.order_id) }}');
+                const response = await fetch('{{ url_for("orders.check_refund_eligibility", order_id=order.order_id, return_id=return_info.id) }}');
                 const data = await response.json();
                 this.message = data.message || '';
                 this.bankTransferAvailable = !!(data.details && data.details.bank_transfer_available);
@@ -1383,6 +1425,9 @@ document.addEventListener('alpine:init', () => {
         loading: false,
         checked: false,
         confirmed: false,
+        submitting: false,
+        itemsAmount: 0,
+        deliveryAmount: 0,
         alreadySent: true,
         deliveryCostCovered: true,
         reason: '',
@@ -1403,6 +1448,13 @@ document.addEventListener('alpine:init', () => {
                 if (modalEl.open) this.loadDetails();
             });
             observer.observe(modalEl, { attributes: true, attributeFilter: ['open'] });
+            this.$watch('deliveryCostCovered', () => this.updateAmount());
+        },
+
+        updateAmount() {
+            const delivery = this.deliveryCostCovered ? this.deliveryAmount : 0;
+            this.form.amount = this.itemsAmount ? (this.itemsAmount + delivery).toFixed(2) : '';
+            this.refreshClipboard();
         },
 
         async loadDetails() {
@@ -1410,18 +1462,19 @@ document.addEventListener('alpine:init', () => {
             this.checked = false;
             this.confirmed = false;
             try {
-                const response = await fetch('{{ url_for("orders.check_refund_eligibility", order_id=order.order_id) }}');
+                const response = await fetch('{{ url_for("orders.check_refund_eligibility", order_id=order.order_id, return_id=return_info.id) }}');
                 const data = await response.json();
                 const d = data.details || {};
                 this.infoMessage = data.message || '';
                 this.form.iban = d.iban || '';
                 this.form.recipient = d.recipient || '';
-                this.form.amount = (d.amount != null) ? Number(d.amount).toFixed(2) : '';
+                this.itemsAmount = d.items_amount || 0;
+                this.deliveryAmount = d.delivery_amount || 0;
+                this.deliveryCostCovered = !d.is_partial;
                 this.form.title = d.title || '';
                 this.form.bankUrl = d.bank_url || 'https://www.ipko.pl/';
-                this.form.clipboardText = d.clipboard_text || '';
                 this.reason = d.suggested_reason || 'Zwrot pobrania przelewem bankowym';
-                this.refreshClipboard();
+                this.updateAmount();
             } catch (error) {
                 this.infoMessage = 'Blad pobierania danych: ' + error.message;
             } finally {
@@ -1464,7 +1517,9 @@ document.addEventListener('alpine:init', () => {
                 : 'zapisac zwrot przelewem';
             if (!confirm('Czy na pewno chcesz ' + verb + ' na kwote ' + this.form.amount + ' PLN?\n\nZostanie wystawiona korekta (jesli jest faktura).')) {
                 e.preventDefault();
+                return;
             }
+            setTimeout(() => { this.submitting = true; }, 0);
         }
     }));
 });

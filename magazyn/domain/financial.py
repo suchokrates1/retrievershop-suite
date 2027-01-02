@@ -23,6 +23,14 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+BILLING_SETTLED_AFTER = 45 * 24 * 3600
+
+
+def _billing_settled(order: Any) -> bool:
+    """Czy minal czas, w ktorym Allegro dolicza jeszcze oplate za wysylke."""
+    date_add = getattr(order, "date_add", None)
+    return bool(date_add) and time.time() - int(date_add) > BILLING_SETTLED_AFTER
+
 
 def _decimal_or_none(value: Any) -> Optional[Decimal]:
     if value is None:
@@ -414,15 +422,26 @@ class FinancialCalculator:
             "shipping_source": shipping.get("source"),
         }
 
-    def _snapshot_from_billing(self, billing: Dict[str, Any]) -> Dict[str, Any]:
-        shipping_estimated = bool(billing.get("estimated_shipping"))
-        fees_key = "total_fees_with_estimate" if shipping_estimated else "total_fees"
-        fees = Decimal(str(billing.get(fees_key) or billing.get("total_fees") or 0))
+    def _snapshot_from_billing(self, billing: Dict[str, Any], order=None) -> Dict[str, Any]:
+        """Oplaty z Allegro. Ostateczne, gdy jest juz oplata za wysylke albo minal jej czas."""
+        fees = Decimal(str(billing.get("total_fees") or 0))
+        settled = _billing_settled(order)
+        estimated = bool(billing.get("estimated_shipping")) and not settled
+        if estimated:
+            fees = Decimal(str(billing.get("total_fees_with_estimate") or fees))
+        known_fees = _decimal_or_none(getattr(order, "real_profit_allegro_fees", None))
+        if (
+            billing.get("entries") == []
+            and known_fees is not None
+            and getattr(order, "real_profit_fee_source", None) == "api"
+        ):
+            # Allegro nie pokazuje juz wpisow: nie zastepuj znanych oplat zerem.
+            fees = known_fees
         return {
             "fees": fees,
             "fee_source": "api",
-            "shipping_estimated": shipping_estimated,
-            "billing_complete": not shipping_estimated,
+            "shipping_estimated": estimated,
+            "billing_complete": settled or (not estimated and billing.get("shipping_fee") != 0),
             "error": billing.get("error"),
         }
 
@@ -467,7 +486,7 @@ class FinancialCalculator:
             }
 
         if prefetched_billing and prefetched_billing.get("success"):
-            snapshot = self._snapshot_from_billing(prefetched_billing)
+            snapshot = self._snapshot_from_billing(prefetched_billing, order)
             elapsed_ms = (time.perf_counter() - billing_started_at) * 1000
             logger.info(
                 "Profit billing prefetched: order_external_id=%s fees=%s entries=%s elapsed_ms=%.1f estimated_shipping=%s",
@@ -484,9 +503,14 @@ class FinancialCalculator:
         if access_token and external_order_id and use_allegro:
             try:
                 from ..allegro_api import get_order_billing_summary
-                billing = get_order_billing_summary(access_token, external_order_id)
+                billing = get_order_billing_summary(
+                    access_token,
+                    external_order_id,
+                    delivery_method=delivery_method,
+                    order_value=sale_price,
+                )
                 if billing and billing.get("success") and billing.get("total_fees") is not None:
-                    snapshot = self._snapshot_from_billing(billing)
+                    snapshot = self._snapshot_from_billing(billing, order)
                     elapsed_ms = (time.perf_counter() - billing_started_at) * 1000
                     logger.info(
                         "Profit billing API success: order_external_id=%s fees=%s entries=%s elapsed_ms=%.1f estimated_shipping=%s",
@@ -703,11 +727,15 @@ class FinancialCalculator:
         if not access_token:
             return {}
 
-        order_ids = []
-        for order in orders:
-            external_order_id = getattr(order, 'external_order_id', None)
-            if external_order_id:
-                order_ids.append(external_order_id)
+        # Kwoty czytamy tu, bo sesja bazy nie moze trafic do watkow.
+        order_ids = {
+            order.external_order_id: {
+                "delivery_method": getattr(order, "delivery_method", None),
+                "order_value": self._get_sale_price(order),
+            }
+            for order in orders
+            if getattr(order, "external_order_id", None)
+        }
 
         if len(order_ids) < 2:
             return {}
@@ -728,8 +756,10 @@ class FinancialCalculator:
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_order_id = {
-                executor.submit(get_order_billing_summary, access_token, order_id): order_id
-                for order_id in order_ids
+                executor.submit(
+                    get_order_billing_summary, access_token, order_id, **shipping
+                ): order_id
+                for order_id, shipping in order_ids.items()
             }
             for future in as_completed(future_to_order_id):
                 order_id = future_to_order_id[future]

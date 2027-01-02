@@ -19,6 +19,7 @@ from ..models.products import ProductSize
 from ..models.returns import Return, ReturnStatusLog
 from ..settings_store import settings_store
 from ..status_config import get_status_display
+from .return_core import find_return, order_package_never_shipped
 
 
 logger = logging.getLogger(__name__)
@@ -314,19 +315,29 @@ class OrderDetailBuilder:
             return stage_keys.index(current_stage_key)
         return -1
     
-    def build_return_info(self, order_id: str) -> tuple[Optional[dict], list[dict], int]:
+    def _order_returns(self, order_id: str) -> list[dict]:
+        """Zwroty zamowienia do wyboru na karcie."""
+        rows = self.db.query(Return).filter(
+            Return.order_id == order_id, Return.status != "cancelled"
+        ).order_by(Return.id)
+        return [
+            {
+                "id": row.id,
+                "status_text": RETURN_STATUS_MAP.get(row.status, (row.status, ""))[0],
+                "refund_processed": row.refund_processed,
+            }
+            for row in rows
+        ]
+
+    def build_return_info(self, order_id: str, return_id: Optional[int] = None) -> tuple[Optional[dict], list[dict], int]:
         """
         Buduj informacje o zwrocie dla zamowienia.
         
         Returns:
             tuple: (return_info, return_status_history, return_stage_index)
         """
-        active_return = self.db.query(Return).filter(
-            Return.order_id == order_id,
-            Return.status != "cancelled"
-        ).order_by(desc(Return.created_at)).first()
-        
-        if not active_return:
+        active_return = find_return(self.db, order_id, return_id)
+        if not active_return or active_return.status == "cancelled":
             return None, [], -1
         
         status_text, status_class = RETURN_STATUS_MAP.get(
@@ -341,8 +352,6 @@ class OrderDetailBuilder:
                 return_items = json.loads(active_return.items_json)
             except (json.JSONDecodeError, TypeError):
                 pass
-
-        from .return_core import order_package_never_shipped
 
         never_shipped = order_package_never_shipped(self.db, order_id)
         can_mark_delivered = (
@@ -411,7 +420,7 @@ class OrderDetailBuilder:
         
         return return_info, return_status_history, return_stage_index
     
-    def build_full_context(self, order: Order) -> dict:
+    def build_full_context(self, order: Order, return_id: Optional[int] = None) -> dict:
         """
         Buduj pelny kontekst dla widoku szczegolów zamówienia.
         
@@ -465,7 +474,7 @@ class OrderDetailBuilder:
         current_stage_index = self.get_current_stage_index(current_status)
         
         # Informacje o zwrocie
-        return_info, return_status_history, return_stage_index = self.build_return_info(order.order_id)
+        return_info, return_status_history, return_stage_index = self.build_return_info(order.order_id, return_id)
 
         from .order_cancel import can_cancel_order
         from .order_item_edit import can_edit_order_items
@@ -500,6 +509,7 @@ class OrderDetailBuilder:
             "shipping_stages": SHIPPING_STAGES,
             "current_stage_index": current_stage_index,
             "return_info": return_info,
+            "order_returns": self._order_returns(order.order_id),
             "return_status_history": return_status_history,
             "return_stages": RETURN_STAGES,
             "return_stage_index": return_stage_index,
@@ -508,7 +518,7 @@ class OrderDetailBuilder:
         }
 
 
-def build_order_detail_context(db_session, order: Order) -> dict:
+def build_order_detail_context(db_session, order: Order, *, return_id=None) -> dict:
     """
     Wrapper funkcji dla kompatybilnosci.
     
@@ -519,4 +529,4 @@ def build_order_detail_context(db_session, order: Order) -> dict:
             return render_template("order_detail.html", **context)
     """
     builder = OrderDetailBuilder(db_session)
-    return builder.build_full_context(order)
+    return builder.build_full_context(order, return_id)

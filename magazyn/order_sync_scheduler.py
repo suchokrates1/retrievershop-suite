@@ -12,6 +12,8 @@ from .services.runtime import BackgroundThreadRuntime
 
 logger = logging.getLogger(__name__)
 
+PROFIT_REFRESH_BATCH = 300
+
 _sync_thread: Optional[threading.Thread] = None
 _runtime = BackgroundThreadRuntime(name="OrderSyncScheduler", logger=logger)
 _stop_event = _runtime.stop_event
@@ -64,6 +66,9 @@ def _refresh_order_profit_cache(app):
                         Order.payment_method_cod.is_(True),
                     )
                 )
+                # Porcjami, najdawniej liczone najpierw: kazde zamowienie to zapytanie do Allegro.
+                .order_by(Order.real_profit_updated_at.asc().nullsfirst())
+                .limit(PROFIT_REFRESH_BATCH)
                 .all()
             )
 

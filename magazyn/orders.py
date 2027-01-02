@@ -9,6 +9,7 @@ from .config import settings
 from .db import get_session
 from .models.orders import Order, OrderStatusLog
 from .services.order_creation import build_manual_order_payload
+from .services.invoice_corrections import issued_correction
 from .services.order_detail_view import build_order_detail_view_context
 from .services.order_label_download import prepare_order_label_download
 from .services.order_list import build_orders_list_context
@@ -54,6 +55,7 @@ def order_detail(order_id: str):
             db,
             order,
             app_base_url=getattr(settings, "APP_BASE_URL", "") or "",
+            return_id=request.args.get("return_id", type=int),
         )
         
         rendered = render_template("order_detail.html", **context)
@@ -98,21 +100,21 @@ def download_invoice_pdf(order_id: str):
 def download_correction_pdf(order_id: str):
     """Pobierz PDF korekty faktury z wFirma."""
     with get_session() as db:
-        order = db.query(Order).filter(Order.order_id == order_id).first()
-        if not order or not order.wfirma_correction_id:
+        correction = issued_correction(db, order_id, request.args.get("id", type=int))
+        if correction is None:
             abort(404)
 
         try:
             from .wfirma_api import WFirmaClient
             from .wfirma_api import download_invoice_pdf as wfirma_download
             client = WFirmaClient.from_settings()
-            pdf_data = wfirma_download(client, order.wfirma_correction_id)
+            pdf_data = wfirma_download(client, correction.wfirma_id)
         except Exception as exc:
-            logger.error("Blad pobierania PDF korekty %s: %s", order.wfirma_correction_number, exc)
+            logger.error("Blad pobierania PDF korekty %s: %s", correction.wfirma_number, exc)
             flash("Blad pobierania PDF korekty", "error")
             return redirect(url_for(".order_detail", order_id=order_id))
 
-        safe_nr = (order.wfirma_correction_number or "korekta").replace("/", "_").replace("\\", "_")
+        safe_nr = (correction.wfirma_number or "korekta").replace("/", "_").replace("\\", "_")
         from flask import Response
         return Response(
             pdf_data,
@@ -188,7 +190,7 @@ def reprint_label(order_id: str):
 @login_required
 def restore_return_stock(order_id: str):
     """Recznie przywroc stan magazynowy dla zwrotu."""
-    result = restore_return_stock_for_order(order_id)
+    result = restore_return_stock_for_order(order_id, request.form.get("return_id", type=int))
     flash(result.message, result.category)
     return redirect(url_for(".order_detail", order_id=order_id))
 
@@ -208,7 +210,7 @@ def create_manual_return(order_id: str):
 @login_required
 def mark_return_delivered(order_id: str):
     """Ręcznie oznacz zwrot jako odebrany."""
-    result = mark_return_delivered_for_order(order_id)
+    result = mark_return_delivered_for_order(order_id, request.form.get("return_id", type=int))
     flash(result.message, result.category)
     return redirect(url_for(".order_detail", order_id=order_id))
 
@@ -221,7 +223,7 @@ def check_refund_eligibility(order_id: str):
     
     Zwraca JSON z informacjami o kwocie i statusie.
     """
-    return jsonify(refund_eligibility_for_order(order_id))
+    return jsonify(refund_eligibility_for_order(order_id, request.args.get("return_id", type=int)))
 
 
 @bp.route("/order/<order_id>/process_refund", methods=["POST"])

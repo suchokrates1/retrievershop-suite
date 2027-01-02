@@ -5,8 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Dict, Optional
 
+from sqlalchemy import exists
+
 from ..db import get_session
 from ..domain.returns import RETURN_STATUS_NOT_COLLECTED
+from ..models.invoices import CORRECTION_FULL, CORRECTION_RETURN, InvoiceCorrection
 from ..models.orders import Order, OrderStatusLog
 from ..models.returns import Return
 from .invoice_service import generate_correction_invoice
@@ -83,7 +86,11 @@ def process_not_collected_corrections(
             .filter(
                 Return.status == RETURN_STATUS_NOT_COLLECTED,
                 Order.wfirma_invoice_id.isnot(None),
-                Order.wfirma_correction_id.is_(None),
+                # Korekta zmiany wariantu nie zastepuje korekty nieodebranej paczki.
+                ~exists().where(
+                    InvoiceCorrection.order_id == Order.order_id,
+                    InvoiceCorrection.kind.in_([CORRECTION_FULL, CORRECTION_RETURN]),
+                ),
             )
             .all()
         )

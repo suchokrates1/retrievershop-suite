@@ -13,6 +13,8 @@ from ..domain.returns import (
     RETURN_STATUS_CANCELLED,
     map_carrier_to_allegro as _map_carrier_to_allegro,
 )
+from .invoice_corrections import retry_corrections
+from .invoice_service import retry_invoice_emails
 from .return_allegro import (
     check_allegro_customer_returns,
     check_and_update_return_statuses,
@@ -43,6 +45,8 @@ def sync_returns() -> Dict[str, Any]:
         "stock_restoration": process_delivered_returns(log=logger),
         "unclaimed_to_zwrot": promote_unclaimed_orders_to_zwrot(log=logger),
         "not_collected_corrections": process_not_collected_corrections(log=logger),
+        "corrections_retry": retry_corrections(),
+        "invoice_emails_retry": retry_invoice_emails(),
         "expired": expire_stale_returns(log=logger),
     }
 

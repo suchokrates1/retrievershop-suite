@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from magazyn.models.invoices import InvoiceCorrection
 from magazyn.models.orders import Order, OrderStatusLog
 from magazyn.models.returns import Return, ReturnStatusLog
 from magazyn.services.return_corrections import (
@@ -27,8 +28,6 @@ def _seed_not_collected(app, **order_kwargs):
                     wfirma_invoice_number=order_kwargs.get(
                         "wfirma_invoice_number", "FBV 1/2026"
                     ),
-                    wfirma_correction_id=order_kwargs.get("wfirma_correction_id"),
-                    wfirma_correction_number=order_kwargs.get("wfirma_correction_number"),
                 )
             )
             ret = Return(
@@ -38,6 +37,9 @@ def _seed_not_collected(app, **order_kwargs):
                 items_json="[]",
             )
             db.add(ret)
+            if order_kwargs.get("correction"):
+                db.flush()
+                db.add(InvoiceCorrection(order_id=order_id, kind=order_kwargs["correction"]))
             db.commit()
             return order_id, ret.id
 
@@ -75,12 +77,7 @@ def test_process_not_collected_corrections_issues_cod_correction_without_refund(
 
 
 def test_process_not_collected_corrections_skips_when_correction_exists(app):
-    _seed_not_collected(
-        app,
-        order_id="allegro_unclaimed_has_kor",
-        wfirma_correction_id=222,
-        wfirma_correction_number="KOR 9/2026",
-    )
+    _seed_not_collected(app, order_id="allegro_unclaimed_has_kor", correction="full")
     fake_issue = MagicMock()
 
     with app.app_context():
@@ -118,10 +115,12 @@ def test_generate_correction_invoice_skips_when_already_exists(app):
                     order_id=order_id,
                     wfirma_invoice_id=111,
                     wfirma_invoice_number="FBV 1/2026",
-                    wfirma_correction_id=222,
-                    wfirma_correction_number="KOR 9/2026",
                 )
             )
+            db.flush()
+            db.add(InvoiceCorrection(
+                order_id=order_id, kind="full", wfirma_id=222, wfirma_number="KOR 9/2026"
+            ))
             db.commit()
 
         result = generate_correction_invoice(order_id)

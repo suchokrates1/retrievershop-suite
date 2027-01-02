@@ -41,7 +41,7 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
     order_id = order_data["order_id"]
 
     if woo_status in {"refunded", "cancelled", "failed"}:
-        return _close_existing_order(order_id, woo_status)
+        return _close_existing_order(order_id, woo_status, order_payload.get("refunds") or [])
 
     # Tylko oplacone / do realizacji
     # on-hold = sklep czeka na platnosc (PayU ustawia go przed wpisaniem BLIK).
@@ -56,7 +56,7 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
         with get_session() as db:
             existing = db.query(Order).filter(Order.order_id == order_id).first()
         if existing:
-            mark_woo_return_refunded_from_order(order_id)
+            mark_woo_return_refunded_from_order(order_id, refunds)
 
     with get_session() as db:
         existing = db.query(Order).filter(Order.order_id == order_id).first()
@@ -115,7 +115,7 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
     return {"skipped": False, "order_id": order_id, "is_new": is_new}
 
 
-def _close_existing_order(order_id: str, woo_status: str) -> dict[str, Any]:
+def _close_existing_order(order_id: str, woo_status: str, refunds: list[dict]) -> dict[str, Any]:
     """Sklep zamknal zamowienie: nie importuj go, a niewyslane anuluj w magazynie."""
     result: dict[str, Any] = {
         "skipped": True, "reason": f"status={woo_status}", "order_id": order_id,
@@ -131,7 +131,9 @@ def _close_existing_order(order_id: str, woo_status: str) -> dict[str, Any]:
     if woo_status == "refunded":
         from .return_woo import mark_woo_return_refunded_from_order
 
-        result["reconcile"] = mark_woo_return_refunded_from_order(order_id)
+        result["reconcile"] = mark_woo_return_refunded_from_order(
+            order_id, refunds, whole_order=True
+        )
     return result
 
 

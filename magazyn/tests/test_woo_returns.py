@@ -149,6 +149,9 @@ def test_process_refund_woo_calls_rest(app, monkeypatch):
             db.commit()
 
         monkeypatch.setattr(
+            "magazyn.woocommerce_api.refunds.list_order_refunds", lambda *a, **k: []
+        )
+        monkeypatch.setattr(
             "magazyn.woocommerce_api.refunds.create_order_refund",
             lambda *a, **k: {
                 "success": True,

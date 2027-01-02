@@ -14,11 +14,13 @@ from .. import allegro_api
 from ..db import get_session
 from ..domain.order_platform import is_woo_order
 from ..domain.product_codes import find_size_by_code
+from ..models.invoices import CORRECTION_FULL
 from ..models.orders import Order, OrderStatusLog
 from ..models.products import ProductSize, Sale
 from ..notifications.alerts import send_critical_alert
 from ..session_hooks import after_commit
 from ..settings_store import settings_store
+from .invoice_corrections import order_corrections, queue_correction
 from .order_status import add_order_status
 from .print_agent_storage import remove_order_labels
 from .return_refunds import _is_cod_order
@@ -155,7 +157,7 @@ def _cancelled_as_unpaid(db, order_id: str) -> bool:
 def _alert_after_commit(db, order: Order, previous_status: str) -> None:
     who = order.delivery_fullname or order.order_id
     body = f"Zamowienie {order.order_id} anulowane, a etykieta juz jest ({previous_status})."
-    if order.wfirma_invoice_id and not order.wfirma_correction_id:
+    if order.wfirma_invoice_id and not order_corrections(db, order.order_id, CORRECTION_FULL):
         body += " Ma fakture bez korekty."
 
     after_commit(db, lambda: send_critical_alert(f"NIE WYSYLAJ: {who}", body))
@@ -259,7 +261,9 @@ def cancel_order(
         platform = order.platform
         external_order_id = order.external_order_id
         has_invoice = bool(order.wfirma_invoice_id)
-        has_correction = bool(order.wfirma_correction_id)
+        if has_invoice:
+            # W tej samej transakcji co anulowanie: nieudana korekta czeka na ponowienie.
+            queue_correction(db, order, CORRECTION_FULL, reason=reason, include_delivery=True)
 
     allegro_ok = True
     allegro_error: Optional[str] = None
@@ -279,7 +283,7 @@ def cancel_order(
 
     correction_number = None
     correction_errors: list[str] = []
-    if has_invoice and not has_correction:
+    if has_invoice:
         try:
             from .invoice_service import generate_correction_invoice
 
@@ -307,7 +311,7 @@ def cancel_order(
     if correction_number:
         parts.append(f"korekta: {correction_number}")
     elif correction_errors:
-        parts.append("uwaga: nie udało się wystawić korekty")
+        parts.append("uwaga: nie udało się wystawić korekty, system ponowi próbę")
     if not allegro_ok:
         parts.append(f"Allegro CANCELLED nieudane: {allegro_error}")
 

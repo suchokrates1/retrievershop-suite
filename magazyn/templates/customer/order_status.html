@@ -431,14 +431,14 @@
                 {% endif %}
 
                 {# Dokumenty - faktura/korekta do pobrania #}
-                {% if wfirma_invoice_id or wfirma_correction_id %}
+                {% if wfirma_invoice_id or corrections %}
                 <div class="card mb-3">
                     <div class="card-header">
                         <i class="bi bi-file-earmark-pdf mr-1"></i> Dokumenty
                     </div>
                     <div class="card-body">
                         {% if wfirma_invoice_id %}
-                        <div class="flex justify-between items-center{% if wfirma_correction_id %} mb-3{% endif %}">
+                        <div class="flex justify-between items-center{% if corrections %} mb-3{% endif %}">
                             <div>
                                 <strong style="font-size:0.9rem">Faktura</strong>
                                 {% if wfirma_invoice_number %}
@@ -451,20 +451,20 @@
                             </a>
                         </div>
                         {% endif %}
-                        {% if wfirma_correction_id %}
-                        <div class="flex justify-between items-center">
+                        {% for correction in corrections %}
+                        <div class="flex justify-between items-center{% if not loop.last %} mb-3{% endif %}">
                             <div>
                                 <strong style="font-size:0.9rem">Korekta faktury</strong>
-                                {% if wfirma_correction_number %}
-                                <br><small class="text-base-content/60">{{ wfirma_correction_number }}</small>
+                                {% if correction.wfirma_number %}
+                                <br><small class="text-base-content/60">{{ correction.wfirma_number }}</small>
                                 {% endif %}
                             </div>
-                            <a href="{{ url_for('customer_order.customer_correction_pdf', token=order.customer_token) }}"
+                            <a href="{{ url_for('customer_order.customer_correction_pdf', token=order.customer_token, id=correction.id) }}"
                                target="_blank" class="btn btn-sm btn-outline btn-primary">
                                 <i class="bi bi-download"></i> Pobierz PDF
                             </a>
                         </div>
-                        {% endif %}
+                        {% endfor %}
                     </div>
                 </div>
                 {% endif %}
