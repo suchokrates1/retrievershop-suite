@@ -12,13 +12,23 @@ from pypdf import PdfReader
 
 from ..constants import (
     ALL_SIZES,
-    KNOWN_COLORS,
     normalize_product_title_fragment,
     normalize_size_token,
     resolve_product_alias,
 )
 from ..db import get_session
 from ..models.products import Product, ProductSize, PurchaseBatch
+from .catalog import (
+    category_key,
+    color_from_code,
+    color_key,
+    detect_category,
+    detect_series,
+    is_known_color,
+    normalize_color,
+    series_key,
+    split_trailing_color,
+)
 from .stock_locks import lock_sizes
 from .product_codes import find_size_by_code, learn_code
 from .products import _clean_barcode, _to_decimal, _to_int, validate_ean
@@ -26,117 +36,24 @@ from .products import _clean_barcode, _to_decimal, _to_int, validate_ean
 logger = logging.getLogger(__name__)
 
 
-def parse_product_name_to_fields(name: str) -> Tuple[str, str, str]:
-    """Parse product name string into (category, brand, series).
-    
-    Examples:
-    - "Szelki dla psa Truelove Front Line Premium" -> ("Szelki", "Truelove", "Front Line Premium")
-    - "Smycz dla psa Truelove Active" -> ("Smycz", "Truelove", "Active")
-    - "Szelki Front Line Premium" -> ("Szelki", "Truelove", "Front Line Premium")
-    
-    Returns:
-    - (category, brand, series) - category can be None if not recognized
+_BRANDS = {
+    "truelove": "Truelove",
+    "hexa": "Hexa",
+    "julius-k9": "Julius-K9",
+    "julius k9": "Julius-K9",
+    "ruffwear": "Ruffwear",
+    "hurtta": "Hurtta",
+}
+
+
+def parse_product_name_to_fields(name: str) -> Tuple[str | None, str, str | None]:
+    """Kategoria, marka i seria z nazwy, np. ("Szelki", "Truelove", "Front Line Premium").
+
+    Kategoria i seria to None, gdy ich nie rozpoznano.
     """
     name_lower = (name or "").lower()
-    
-    # Detect category - None if not recognized
-    category = None
-    if "saszetk" in name_lower or "sakw" in name_lower or "torebk" in name_lower or "nerk" in name_lower:
-        category = "Saszetki"
-    elif "kamizelk" in name_lower:
-        category = "Kamizelka"
-    elif "kapok" in name_lower:
-        category = "Kapok"
-    elif "linka" in name_lower:
-        category = "Linka"
-    elif "smycz" in name_lower:
-        category = "Smycz"
-    elif "amortyzator" in name_lower:
-        category = "Amortyzator"
-    elif "pas" in name_lower and ("bezpiecz" in name_lower or "samochodow" in name_lower):
-        category = "Pas bezpieczeństwa"
-    elif "obroża" in name_lower or "obroza" in name_lower:
-        category = "Obroża"
-    elif "szelki" in name_lower:
-        category = "Szelki"
-    
-    # Detect brand (default Truelove)
-    brand = "Truelove"
-    known_brands_map = {
-        "truelove": "Truelove",
-        "hexa": "Hexa",
-        "julius-k9": "Julius-K9",
-        "julius k9": "Julius-K9",
-        "ruffwear": "Ruffwear",
-        "hurtta": "Hurtta",
-    }
-    for pattern, brand_name in known_brands_map.items():
-        if pattern in name_lower:
-            brand = brand_name
-            break
-    
-    # Detect series (order matters - more specific first)
-    series = None
-    series_patterns = [
-        ("front line premium cordura", "Front Line Cordura"),
-        ("front line cordura", "Front Line Cordura"),
-        ("frolin-cor", "Front Line Cordura"),
-        ("frolin cor", "Front Line Cordura"),
-        ("front line premium", "Front Line Premium"),
-        ("front-line premium", "Front Line Premium"),
-        ("frontline premium", "Front Line Premium"),
-        ("fron line premium", "Front Line Premium"),
-        ("frolin-prem", "Front Line Premium"),
-        ("frolin prem", "Front Line Premium"),
-        ("front line", "Front Line"),
-        ("front-line", "Front Line"),
-        ("frontline", "Front Line"),
-        ("fron line", "Front Line"),
-        ("frolin", "Front Line"),
-        ("premium", "Premium"),  # Generic premium (e.g. Pas samochodowy Premium)
-        ("active pro+", "Active Pro+"),
-        ("active pro", "Active Pro+"),
-        ("active", "Active"),
-        ("blossom", "Blossom"),
-        ("tropical", "Tropical"),
-        ("tropic", "Tropical"),
-        ("dive", "Dive"),
-        ("chłodząca", "Chłodząca"),
-        ("chlodzaca", "Chłodząca"),
-        ("hexa (13mm, 5m)", "Treningowa wodoodporna 13mm 5m"),
-        ("hexa 13mm 5m", "Treningowa wodoodporna 13mm 5m"),
-        ("lumen", "Lumen"),
-        ("amor", "Amor"),
-        ("classic", "Classic"),
-        ("neon", "Neon"),
-        ("reflective", "Reflective"),
-        ("dogi", "Dogi"),
-        ("adventure soft", "Adventure Soft"),
-        ("advsoft", "Adventure Soft"),
-        ("adventure dog", "Adventure Dog"),
-        ("adventure", "Adventure"),
-        ("advent", "Adventure"),
-        ("safe hiking", "Safe Hiking"),
-        ("handy", "Handy"),
-        ("outdoor", "Outdoor"),
-        ("outdoo", "Outdoor"),
-        ("security", "Security"),
-        ("securi", "Security"),
-        ("trail bag", "Trail Bag"),
-        ("treat basic", "Treat Basic"),
-        ("standard", "Standard"),
-        ("v2", "V2"),
-        ("v1", "V1"),
-    ]
-    
-    for pattern, series_name in series_patterns:
-        # Sprawdzaj całe wyrazy (word boundary), żeby "amor" nie trafił w "amortyzatorem"
-        import re as _re
-        if _re.search(r'(?<![a-z0-9])' + _re.escape(pattern) + r'(?![a-z0-9])', name_lower):
-            series = series_name
-            break
-    
-    return category, brand, series
+    brand = next((brand for key, brand in _BRANDS.items() if key in name_lower), "Truelove")
+    return detect_category(name) or None, brand, detect_series(name) or None
 
 
 def _parse_simple_pdf(fh) -> pd.DataFrame:
@@ -229,18 +146,6 @@ def _parse_simple_pdf(fh) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-_KSEF_COLOR_CODE_MAP = {
-    "BAN": "bananowy",
-    "CZA": "czarny",
-    "CZE": "czerwony",
-    "KHA": "zielony-khaki",
-    "LIL": "liliowy",
-    "POM": "pomarańczowy",
-    "ZOL": "żółty",
-    "ŻOL": "żółty",
-}
-
-
 def _normalize_invoice_size(value: str) -> str:
     """Zwróć kanoniczny rozmiar (XXL→2XL) albo pusty string."""
     token = re.sub(r"[^A-Za-z0-9]", "", value or "").upper()
@@ -256,22 +161,8 @@ def _size_from_sku(sku: str) -> str:
 
 
 def _color_from_sku(sku: str) -> str:
-    for part in reversed(re.split(r"[-_/]", sku or "")):
-        color = _KSEF_COLOR_CODE_MAP.get(part.upper())
-        if color:
-            return color
-    return ""
-
-
-def _strip_trailing_color(value: str) -> Tuple[str, str]:
-    text = re.sub(r"\s+", " ", value or "").strip()
-    color_candidates = sorted(set(KNOWN_COLORS), key=len, reverse=True)
-    for color in color_candidates:
-        match = re.search(rf"(?i)(?:^|\s)({re.escape(color)})$", text)
-        if match:
-            name = text[: match.start(1)].strip(" ,")
-            return name, match.group(1).casefold()
-    return text, ""
+    parts = reversed(re.split(r"[-_/]", sku or ""))
+    return next((color for part in parts if (color := color_from_code(part))), "")
 
 
 def _parse_ksef_sku_map(lines: List[str]) -> Dict[int, Tuple[str, str]]:
@@ -359,10 +250,10 @@ def _parse_ksef_item(entry: str, sku_map: Dict[int, Tuple[str, str]]) -> Dict | 
         variant_size = re.match(r"\s*([A-Za-z0-9]+)", variant_part or "")
         if variant_size:
             size = _normalize_invoice_size(variant_size.group(1)) or size
-        _, variant_color = _strip_trailing_color(variant_part)
+        _, variant_color = split_trailing_color(variant_part)
         color = variant_color
 
-    name, trailing_color = _strip_trailing_color(name_part)
+    name, trailing_color = split_trailing_color(name_part)
     color = trailing_color or color or _color_from_sku(sku)
     if not size:
         size = "Uniwersalny"
@@ -410,202 +301,89 @@ def _split_tiptop_entries(lines: List[str]) -> List[str]:
     return ["\n".join(entry) for entry in entries]
 
 
+_TIPTOP_SKU = re.compile(r"TL-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+")
+# "XL, czarny", "żółty, XL", "XXXL (60-65 cm)"
+_TIPTOP_VARIANT = re.compile(
+    r"Wariant:\s*([A-Za-z0-9żźćńółęąśŻŹĆŃÓŁĘĄŚ]+)"
+    r"(?:\s*\(\d+-\d+\s*cm\))?"
+    r"(?:,\s*([A-Za-z0-9żźćńółęąśŻŹĆŃÓŁĘĄŚ]+))?",
+    re.IGNORECASE,
+)
+_TIPTOP_BARCODE = re.compile(r"Kod kreskowy:\s*(\d{8,13})")
+# "2,000 szt." to dwie sztuki
+_TIPTOP_QUANTITY = re.compile(r"(\d{1,3})[,.]\d{3}\s*szt\.?|(\d+)\s*szt\.?")
+_DECIMAL_NUMBER = re.compile(r"(\d{1,6})[,.](\d{2})\b")
+
+
+def _tiptop_variant(text: str, sku: str) -> Tuple[str, str]:
+    """Rozmiar i kolor z wariantu; na fakturach bywaja w obu kolejnosciach."""
+    match = _TIPTOP_VARIANT.search(text)
+    if not match:
+        return "", ""
+    first, second = match.group(1), match.group(2) or ""
+    if size := _normalize_invoice_size(first):
+        return size, second
+    if size := _normalize_invoice_size(second) or _size_from_sku(sku):
+        return size, first
+    return ("", first) if is_known_color(first) else (first, second)
+
+
+def _split_color_from_name(name: str) -> Tuple[str, str]:
+    """Kolor z konca nazwy, a gdy go tam nie ma, ostatni kolor w srodku."""
+    rest, color = split_trailing_color(name)
+    if color:
+        return rest, color
+    words = rest.split()
+    for index in range(len(words) - 1, -1, -1):
+        if is_known_color(words[index]):
+            color = words.pop(index)
+            break
+    return " ".join(words), color
+
+
+def _tiptop_price(text: str) -> float:
+    """Cena brutto po rabacie: druga kwota za iloscia, za cena przed rabatem."""
+    prices = [float(f"{whole}.{cents}") for whole, cents in _DECIMAL_NUMBER.findall(text)]
+    return (prices[:2] or [0.0])[-1]
+
+
+def _parse_tiptop_entry(entry: str) -> Dict | None:
+    quantity_match = _TIPTOP_QUANTITY.search(entry)
+    if not quantity_match:
+        return None
+    joined = entry.replace("\n", " ")
+    sku_match = _TIPTOP_SKU.search(joined)
+    sku = sku_match.group(0) if sku_match else ""
+    size, color = _tiptop_variant(joined, sku)
+    name = _TIPTOP_ENTRY_NUMBER.sub("", entry[: quantity_match.start()].strip())
+    name = " ".join(name.split())
+    if not color:
+        name, color = _split_color_from_name(name)
+    quantity = int(quantity_match.group(1) or quantity_match.group(2))
+    if not name or quantity <= 0:
+        return None
+    # Ostatni kod jest kodem wariantu, wczesniejszy calego produktu.
+    barcodes = _TIPTOP_BARCODE.findall(entry)
+    return {
+        "Nazwa": name,
+        "Kolor": normalize_color(color).lower() if is_known_color(color) else color,
+        "Rozmiar": size,
+        "Ilość": quantity,
+        "Cena": _tiptop_price(entry[quantity_match.end():]),
+        "Barcode": barcodes[-1] if barcodes else "",
+        "SKU": sku,
+    }
+
+
 def _parse_tiptop_invoice(fh) -> pd.DataFrame:
-    """Parse invoices produced by the Tip-Top accounting software."""
-    reader = PdfReader(fh)
-    lines: List[str] = []
-    for page in reader.pages:
-        txt = page.extract_text()
-        if txt:
-            lines.extend(t.strip() for t in txt.splitlines())
-
-    rows = []
-    
-    # Pattern for parsing invoice lines like:
-    # "Szelki dla psa Truelove Tropical turkusowe 2,000 szt. 149,25 12 131,34 23% 213,56 49,12 262,68 Wariant: M"
-    # or with barcode: "Kod kreskowy: 5903751102223"
-    
-    entries = _split_tiptop_entries(lines)
-    
-    for entry in entries:
-        entry = entry.strip()
-        if not entry:
-            continue
-            
-        # Try parsing the combined format:
-        # Name ... quantity szt. unit_price vat% ... Wariant: SIZE
-        # Pattern: (Name) (qty,decimal) szt. (price,decimal) ... Wariant: (size)
-        
-        # --- Ekstrakcja SKU, wariantu, kodu kreskowego ---
-        # Usun znaki nowej linii zeby polaczyc przerwane wpisy
-        entry_joined = entry.replace('\n', ' ')
-        
-        size = ""
-        color = ""
-        sku = ""
-        
-        # 1. SKU - szukaj wzorca TL-XX-... (niezaleznie od nawiasow)
-        sku_match = re.search(r'TL-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+', entry_joined)
-        if sku_match:
-            sku = sku_match.group(0).strip()
-        
-        # 2. Wariant - obsluguje oba formaty:
-        #    "Wariant: XL, czarny" (rozmiar pierwszy)
-        #    "Wariant: żółty, XL" (kolor pierwszy - polskie znaki!)
-        #    "Wariant: czarny, L"  (kolor pierwszy - ASCII)
-        #    "Wariant:3XL, limonkowy" (bez spacji po dwukropku)
-        #    "Wariant: XXXL (60-65 cm)" (rozmiar z zakresem cm)
-        _PL = r'A-Za-z0-9żźćńółęąśŻŹĆŃÓŁĘĄŚ'
-        variant_match = re.search(
-            r'Wariant:\s*([' + _PL + r']+)'
-            r'(?:\s*\(\d+-\d+\s*cm\))?'           # opcjonalny (XX-YY cm) - pomijamy
-            r'(?:,\s*([' + _PL + r']+))?',
-            entry_joined, re.IGNORECASE
-        )
-        if variant_match:
-            token1 = variant_match.group(1).strip()
-            token2 = variant_match.group(2).strip() if variant_match.group(2) else ""
-            
-            token1_norm = normalize_size_token(token1) or token1.upper()
-            token2_norm = (normalize_size_token(token2) or token2.upper()) if token2 else ""
-
-            # Wykryj ktory token to rozmiar a ktory kolor
-            if token1_norm in ALL_SIZES:
-                size = token1_norm
-                color = token2
-            elif token2_norm and token2_norm in ALL_SIZES:
-                size = token2_norm
-                color = token1
-            else:
-                # Probuj odczytac rozmiar z SKU
-                if sku:
-                    for part in sku.split('-'):
-                        p_norm = normalize_size_token(part) or part.upper()
-                        if p_norm in ALL_SIZES:
-                            size = p_norm
-                            # Ustaw kolor na ten token ktory nie jest rozmiarem
-                            color = token1 if token2_norm == p_norm else token2 if token1_norm == p_norm else token1
-                            break
-                if not size:
-                    # Sprawdz czy token1 to znany kolor a nie rozmiar
-                    from ..constants import KNOWN_COLORS
-                    _known_color_lower = {c.lower() for c in KNOWN_COLORS}
-                    if token1.lower() in _known_color_lower:
-                        # Token1 to kolor, rozmiar zostaje pusty (domyslnie Uniwersalny)
-                        color = token1
-                    else:
-                        # Ostatnia szansa - pierwszy token jako rozmiar
-                        size = token1
-                        color = token2
-        
-        # 3. Kod kreskowy - bierz ostatni (wariantowy jest bardziej specyficzny niz produktowy)
-        barcode = ""
-        barcode_matches = re.findall(r'Kod kreskowy:\s*(\d{8,13})', entry)
-        if barcode_matches:
-            barcode = barcode_matches[-1]
-        
-        # Parse the main line: find quantity pattern (X,XXX szt.)
-        qty_match = re.search(r'(\d{1,3})[,.](\d{3})\s*szt\.?', entry)
-        if not qty_match:
-            # Try simple number before szt.
-            qty_match = re.search(r'(\d+)\s*szt\.?', entry)
-        
-        if not qty_match:
-            continue
-        
-        # "2,000" szt. to 2 sztuki
-        quantity = int(qty_match.group(1))
-
-        # Name is everything before the quantity
-        name_end = qty_match.start()
-        name_part = entry[:name_end].strip()
-        
-        # Remove leading line number (e.g., "1", "2", "12")
-        name_part = _TIPTOP_ENTRY_NUMBER.sub('', name_part).strip()
-        
-        # Extract color from name if present (last word that's a color)
-        color_words = ['czarne', 'czarny', 'czarna', 'białe', 'biały', 'biała',
-                       'czerwone', 'czerwony', 'czerwona',
-                       'niebieskie', 'niebieski', 'niebieska',
-                       'zielone', 'zielony', 'zielona',
-                       'żółte', 'żółty', 'żółta',
-                       'turkusowe', 'turkusowy', 'turkusowa',
-                       'różowe', 'różowy', 'różowa', 'róż',
-                       'szare', 'szary', 'szara',
-                       'pomarańczowe', 'pomarańczowy', 'pomarańczowa',
-                       'fioletowe', 'fioletowy', 'fioletowa', 'fiolet',
-                       'brązowe', 'brązowy', 'brązowa',
-                       'limonkowe', 'limonkowy', 'limonkowa',
-                       'liliowe', 'liliowy', 'liliowa',
-                       'khaki', 'zielony-khaki',
-                       'stalowa róż', 'stalowa różowa', 'stalowa zieleń']
-        # Kolory dwuwyrazowe - lista do sprawdzenia przed petla po slowach
-        _two_word_colors = ['stalowa róż', 'stalowa różowa', 'stalowa zieleń', 'zielony-khaki']
-        
-        name_words = name_part.split()
-        # Sprawdz kolory dwuwyrazowe na koncu nazwy
-        if not color and len(name_words) >= 2:
-            two_word = f"{name_words[-2]} {name_words[-1]}".lower()
-            if two_word in _two_word_colors:
-                color = f"{name_words[-2]} {name_words[-1]}"
-                name_words = name_words[:-2]
-        # Jesli nie znaleziono dwuwyrazowego, szukaj jednowyrazowego
-        if not color:
-            for word in reversed(name_words):
-                if word.lower() in color_words:
-                    color = word
-                    name_words.remove(word)
-                    break
-        # Normalizuj kolory zlozone -> prosty kolor
-        _color_normalize = {
-            'zielony-khaki': 'zielony', 'khaki': 'zielony',
-            'stalowa roz': 'różowy', 'stalowa rozowa': 'różowy',
-            'stalowa róż': 'różowy',
-            'stalowa zieleń': 'zielony', 'stalowa zielen': 'zielony',
-            'żółta': 'żółty', 'żółte': 'żółty',
-            'liliowa': 'liliowy', 'liliowe': 'liliowy',
-            'pomarańczowa': 'pomarańczowy', 'pomarańczowe': 'pomarańczowy',
-            'czarne': 'czarny', 'czarna': 'czarny',
-            'różowe': 'różowy', 'różowa': 'różowy',
-        }
-        color = _color_normalize.get(color.lower(), color)
-        
-        name = ' '.join(name_words).strip()
-        
-        # Extract price - find numbers after "szt." 
-        # Format: qty szt. Cena_brutto Rabat% Cena_po_rabacie St.VAT Wart_netto Wart_VAT Wart_brutto
-        # Decimal numbers found: 59,25 (brutto) | 52,14 (po rabacie) | 254,34 (wart.netto) | ...
-        # Rabat (12) is NOT captured because it has no decimal part
-        # We want the SECOND decimal number = Cena brutto po rabacie (index 1)
-        after_qty = entry[qty_match.end():].strip()
-        
-        # Find all decimal numbers in format XXX,XX or XXX.XX
-        prices = re.findall(r'(\d{1,6})[,.](\d{2})\b', after_qty)
-        
-        price = 0.0
-        if len(prices) >= 2:
-            # Second price (index 1) is "Cena brutto po rabacie" (after discount)
-            price = float(f"{prices[1][0]}.{prices[1][1]}")
-        elif len(prices) >= 1:
-            # Fallback to first price if only one found
-            price = float(f"{prices[0][0]}.{prices[0][1]}")
-        
-        if not name or quantity <= 0:
-            continue
-        
-        rows.append(
-            {
-                "Nazwa": name,
-                "Kolor": color,
-                "Rozmiar": size,
-                "Ilość": quantity,
-                "Cena": price,
-                "Barcode": barcode,
-                "SKU": sku,  # SKU from TipTop invoice (e.g. TL-SZ-frolin-prem-XL-CZA)
-            }
-        )
-
-    return pd.DataFrame(rows)
+    """Faktura z programu TIP-TOP, zapisana jako PDF."""
+    lines = [
+        line.strip()
+        for page in PdfReader(fh).pages
+        for line in (page.extract_text() or "").splitlines()
+    ]
+    rows = [_parse_tiptop_entry(entry.strip()) for entry in _split_tiptop_entries(lines)]
+    return pd.DataFrame([row for row in rows if row])
 
 
 def _extract_invoice_metadata(text: str) -> Tuple[str, str, str | None]:
@@ -726,6 +504,46 @@ class RepeatedPurchases:
         return True
 
 
+def _find_product(db, category, brand, series, color) -> Product | None:
+    """Produkt z tymi samymi polami; "czarna" i "Czarny" to jeden kolor."""
+    same_brand = db.query(Product).filter_by(brand=brand)
+    exact = same_brand.filter_by(category=category, series=series, color=color).first()
+    if exact or not category:
+        return exact
+
+    def key(product_category, product_series, product_color):
+        return category_key(product_category), series_key(product_series), color_key(product_color)
+
+    wanted = key(category, series, color)
+    return next(
+        (p for p in same_brand.order_by(Product.id) if key(p.category, p.series, p.color) == wanted),
+        None,
+    )
+
+
+def _find_or_create_product(db, name, category, brand, series, color) -> Product:
+    product = (
+        _find_product(db, category, brand, series, color)
+        or db.query(Product).filter(Product._name == name, Product.color == color).first()
+    )
+    if product:
+        return product
+    if category:
+        product = Product(category=category, brand=brand, series=series, color=color)
+    else:
+        # Nieznany rodzaj produktu: zostaje nazwa z faktury.
+        product = Product(_name=name, brand=brand, color=color)
+    db.add(product)
+    db.flush()
+    return product
+
+
+def _only_size(db, product_id: int) -> str:
+    """Rozmiar dla linii bez rozmiaru: jedyny, jaki ma produkt, albo Uniwersalny."""
+    sizes = db.query(ProductSize.size).filter_by(product_id=product_id).limit(2).all()
+    return sizes[0][0] if len(sizes) == 1 else "Uniwersalny"
+
+
 def _import_invoice_df(
     df: pd.DataFrame,
     invoice_number: str = None,
@@ -782,61 +600,9 @@ def _import_invoice_df(
                 product = ps.product
                 size = ps.size
 
-        if not product:
-            # Try to find by new structured fields first
-            product = (
-                db.query(Product)
-                .filter_by(category=category, brand=brand, series=series, color=color)
-                .first()
-            )
-            # Fallback: try by old name field for backward compatibility
-            if not product:
-                product = (
-                    db.query(Product)
-                    .filter(Product._name == name, Product.color == color)
-                    .first()
-                )
-            if not product:
-                # If category was not detected, store original name in _name for backward compat
-                if category:
-                    product = Product(
-                        category=category,
-                        brand=brand,
-                        series=series,
-                        color=color
-                    )
-                else:
-                    # Unknown product type - store original name
-                    product = Product(
-                        _name=name,
-                        brand=brand,
-                        color=color
-                    )
-                db.add(product)
-                db.flush()
+        product = product or _find_or_create_product(db, name, category, brand, series, color)
 
-        # Jesli size jest pusty, probuj znalezc jedyny ProductSize dla tego produktu
-        if not size and product:
-            sole_ps = (
-                db.query(ProductSize)
-                .filter_by(product_id=product.id)
-                .all()
-            )
-            if len(sole_ps) == 1:
-                size = sole_ps[0].size
-                logger.info(
-                    "Uzupelniono pusty rozmiar na '%s' dla product_id=%s",
-                    size, product.id,
-                )
-
-        # Domyslny rozmiar Uniwersalny gdy brak rozmiaru po todas probach
-        if not size:
-            size = "Uniwersalny"
-            logger.info(
-                "Ustawiono domyslny rozmiar 'Uniwersalny' dla product_id=%s",
-                product.id if product else "?",
-            )
-
+        size = size or _only_size(db, product.id)
         ps = (
             db.query(ProductSize)
             .filter_by(product_id=product.id, size=size)

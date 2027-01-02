@@ -1,17 +1,20 @@
-"""Integracje zewnetrzne runtime agenta etykiet."""
+"""Zamowienia, przesylki, etykiety i druk agenta etykiet."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
-from ..allegro_api import fetch_allegro_order_detail
-from ..allegro_api.fulfillment import get_shipment_tracking_numbers
-from ..allegro_api.shipment_management import get_create_command_status
+from ..allegro_api import fetch_allegro_order_detail, shipment_management
+from ..allegro_api.fulfillment import (
+    add_shipment_tracking,
+    get_shipment_tracking_numbers,
+    update_fulfillment_status,
+)
 from ..domain.order_platform import is_woo_order
+from ..metrics import PRINT_LABEL_ERRORS_TOTAL, PRINT_LABELS_TOTAL
 from ..settings_store import settings_store
 from .print_agent_errors import ApiError, PrintError, PrintOutcomeUnknown
-from .print_agent_labels import CollectedLabels, PrintLabelService
+from .print_agent_labels import PrintLabelService
 from .print_agent_orders import collect_printable_orders
 from .print_agent_runtime_shipments import (
     get_order_packages_from_shipment_management,
@@ -23,19 +26,6 @@ from .printing import PrintCommandError, PrintOutcomeUnknownError
 from .woo_inpost_labels import get_woo_inpost_packages
 
 
-def maybe_log_api_summary(agent) -> None:
-    now = datetime.now()
-    if now - agent._last_api_log >= timedelta(hours=1) and agent._api_calls_total:
-        agent.logger.info(
-            "Udane połączenia: [%s/%s]",
-            agent._api_calls_success,
-            agent._api_calls_total,
-        )
-        agent._api_calls_total = 0
-        agent._api_calls_success = 0
-        agent._last_api_log = now
-
-
 def get_orders(agent) -> List[Dict[str, Any]]:
     try:
         return collect_printable_orders(log=agent.logger)
@@ -44,145 +34,84 @@ def get_orders(agent) -> List[Dict[str, Any]]:
         raise ApiError(str(exc)) from exc
 
 
-def get_order_packages(agent, order_id: str, *, get_shipment_details, create_allegro_shipment):
+def get_order_packages(agent, order_id: str) -> List[Dict[str, Any]]:
+    """Przesylki zamowienia. Gdy ich nie ma, zostaja utworzone."""
     if is_woo_order(order_id):
         return get_woo_inpost_packages(agent, order_id)
 
     return get_order_packages_from_shipment_management(
         order_id,
-        load_state_value=agent._load_state_value,
-        save_state_value=agent._save_state_value,
-        get_shipment_details=get_shipment_details,
-        create_allegro_shipment=create_allegro_shipment,
+        load_state_value=agent.storage.load_state_value,
+        save_state_value=agent.storage.save_state_value,
+        get_shipment_details=shipment_management.get_shipment_details,
+        create_allegro_shipment=(
+            lambda order, checkout_form: create_allegro_shipment(agent, order, checkout_form)
+        ),
         logger=agent.logger,
-        claim_shipment=agent.claim_state_value,
+        claim_shipment=agent.storage.claim_state_value,
         list_order_shipments=get_shipment_tracking_numbers,
     )
 
 
 def create_allegro_shipment(agent, order_id: str, checkout_form_id: str) -> List[Dict[str, Any]]:
-    return agent._shipment_creator().create(order_id, checkout_form_id, agent.last_order_data)
-
-
-def shipment_creator(
-    agent,
-    *,
-    create_shipment,
-    wait_for_shipment_creation,
-    get_shipment_details,
-    add_shipment_tracking,
-    update_fulfillment_status,
-) -> PrintShipmentCreator:
-    return PrintShipmentCreator(
+    creator = PrintShipmentCreator(
         logger=agent.logger,
         settings_store=settings_store,
         fetch_order_detail=fetch_allegro_order_detail,
-        resolve_delivery_service_id=agent._resolve_delivery_service_id,
-        resolve_carrier_id=agent._resolve_carrier_id,
-        create_shipment=create_shipment,
-        wait_for_shipment_creation=wait_for_shipment_creation,
-        get_shipment_details=get_shipment_details,
+        resolve_delivery_service_id=lambda delivery_method: resolve_delivery_service_from_api(
+            delivery_method,
+            get_delivery_services=shipment_management.get_delivery_services,
+            logger=agent.logger,
+        ),
+        resolve_carrier_id=resolve_carrier_id,
+        create_shipment=shipment_management.create_shipment,
+        wait_for_shipment_creation=shipment_management.wait_for_shipment_creation,
+        get_shipment_details=shipment_management.get_shipment_details,
         add_shipment_tracking=add_shipment_tracking,
         update_fulfillment_status=update_fulfillment_status,
-        load_state_value=agent._load_state_value,
-        save_state_value=agent._save_state_value,
-        get_create_command_status=get_create_command_status,
+        load_state_value=agent.storage.load_state_value,
+        save_state_value=agent.storage.save_state_value,
+        get_create_command_status=shipment_management.get_create_command_status,
     )
+    return creator.create(order_id, checkout_form_id, agent.last_order_data)
 
 
-def resolve_delivery_service_id(agent, delivery_method: str, *, get_delivery_services) -> Optional[str]:
-    return resolve_delivery_service_from_api(
-        delivery_method,
-        get_delivery_services=get_delivery_services,
-        logger=agent.logger,
-    )
-
-
-def label_service(
-    agent,
-    *,
-    get_shipment_label,
-    cancel_shipment,
-    create_shipment,
-    label_errors_total,
-) -> PrintLabelService:
+def label_service(agent) -> PrintLabelService:
     return PrintLabelService(
         logger=agent.logger,
-        get_shipment_label=get_shipment_label,
-        cancel_shipment=cancel_shipment,
-        create_shipment=lambda order_id, checkout_form_id: create_shipment(
-            order_id,
-            checkout_form_id,
+        get_shipment_label=shipment_management.get_shipment_label,
+        cancel_shipment=shipment_management.cancel_shipment,
+        create_shipment=(
+            lambda order, checkout_form: create_allegro_shipment(agent, order, checkout_form)
         ),
-        fetch_label=lambda courier_code, package_id: agent.get_label(courier_code, package_id),
-        recreate_shipment_and_get_label=(
-            lambda order_id, old_shipment_id, courier_code, package_ids, tracking_numbers:
-            agent._recreate_shipment_and_get_label(
-                order_id,
-                old_shipment_id,
-                courier_code,
-                package_ids,
-                tracking_numbers,
-            )
-        ),
+        fetch_label=lambda courier_code, package_id: get_label(agent, courier_code, package_id),
         retry=agent._retry,
-        errors_total=label_errors_total,
-    )
-
-
-def collect_order_labels(
-    agent,
-    order_id: str,
-    packages: List[Dict[str, Any]],
-    *,
-    delivery_method: str = "",
-) -> CollectedLabels:
-    return agent._label_service().collect_order_labels(
-        order_id,
-        packages,
-        delivery_method=delivery_method,
-    )
-
-
-def recreate_shipment_and_get_label(
-    agent,
-    order_id: str,
-    old_shipment_id: str,
-    courier_code: str,
-    package_ids: List[str],
-    tracking_numbers: List[str],
-) -> Tuple[str, str]:
-    return agent._label_service().recreate_shipment_and_get_label(
-        order_id,
-        old_shipment_id,
-        courier_code,
-        package_ids,
-        tracking_numbers,
+        errors_total=PRINT_LABEL_ERRORS_TOTAL,
     )
 
 
 def get_label(agent, courier_code: str, package_id: str) -> Tuple[str, str]:
-    return agent._label_service().get_label(courier_code, package_id)
+    return label_service(agent).get_label(courier_code, package_id)
 
 
-def print_label(agent, base64_data: str, extension: str, order_id: str, *, labels_total, errors_total) -> None:
+def print_label(agent, base64_data: str, extension: str, order_id: str) -> None:
     try:
         # CupsPrinter czeka na zakończenie joba CUPS; przy hangu: cancel +
         # disable/enable + jeden auto-retry (patrz CUPS_JOB_TIMEOUT_SECONDS).
         agent.printer.print_label_base64(base64_data, extension)
         agent.logger.info("Label printed (CUPS job completed) order_id=%s", order_id)
-        labels_total.inc()
+        PRINT_LABELS_TOTAL.inc()
     except PrintOutcomeUnknownError as exc:
-        errors_total.labels(stage="print").inc()
+        PRINT_LABEL_ERRORS_TOTAL.labels(stage="print").inc()
         raise PrintOutcomeUnknown(str(exc)) from exc
     except PrintCommandError as exc:
-        errors_total.labels(stage="print").inc()
+        PRINT_LABEL_ERRORS_TOTAL.labels(stage="print").inc()
         raise PrintError(str(exc)) from exc
     except PrintError:
         raise
     except Exception as exc:
         agent.logger.error("Błąd drukowania: %s", exc)
-        errors_total.labels(stage="print").inc()
+        PRINT_LABEL_ERRORS_TOTAL.labels(stage="print").inc()
         raise PrintError(str(exc)) from exc
 
 
@@ -197,17 +126,11 @@ def print_test_page(agent) -> bool:
 
 
 __all__ = [
-    "collect_order_labels",
     "create_allegro_shipment",
     "get_label",
     "get_order_packages",
     "get_orders",
     "label_service",
-    "maybe_log_api_summary",
     "print_label",
     "print_test_page",
-    "recreate_shipment_and_get_label",
-    "resolve_carrier_id",
-    "resolve_delivery_service_id",
-    "shipment_creator",
 ]

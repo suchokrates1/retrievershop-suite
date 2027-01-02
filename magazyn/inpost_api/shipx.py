@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 
 import requests
 
+from ..domain.cod import calculate_cod_amount, is_cod_order
 from ..settings_store import settings_store
 
 logger = logging.getLogger(__name__)
@@ -224,9 +225,8 @@ def build_shipment_payload(order_data: dict) -> dict:
         }
 
     # COD
-    cod_flag = str(order_data.get("payment_method_cod") or "").lower() in {"1", "true", "t"}
-    if cod_flag:
-        amount = order_data.get("payment_done") or 0
+    if is_cod_order(order_data.get("payment_method_cod"), order_data.get("payment_method")):
+        amount = order_data.get("payment_done") or calculate_cod_amount(order_data)
         payload["cod"] = {"amount": float(amount), "currency": "PLN"}
 
     return payload

@@ -9,6 +9,8 @@ import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional, Tuple
+from ..domain.money import money
+from ..domain.cod import is_cod
 from .. import allegro_api
 from ..db import get_session
 from ..domain.order_platform import is_woo_order
@@ -56,11 +58,6 @@ def _is_manual_return(return_record: Return) -> bool:
     return not return_record.allegro_return_id
 
 
-def _is_cod_order(order: Order) -> bool:
-    method = (order.payment_method or "").lower()
-    return bool(order.payment_method_cod) or ("pobranie" in method)
-
-
 def _normalize_iban(value: str) -> str:
     cleaned = re.sub(r"\s+", "", (value or "")).upper()
     if cleaned.isdigit() and len(cleaned) == 26:
@@ -80,10 +77,6 @@ def _parse_amount(value: Any) -> Optional[Decimal]:
     return amount
 
 
-def _money(value: Any) -> Decimal:
-    return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-
 def _return_items(return_record: Return) -> List[Dict[str, Any]]:
     return json.loads(return_record.items_json or "[]")
 
@@ -96,7 +89,7 @@ def _items_amount(order: Order, return_record: Return) -> Optional[Decimal]:
     """
     items = _return_items(return_record)
     if not items:
-        return max(_money(order.payment_done) - _money(order.delivery_price), Decimal("0"))
+        return max(money(order.payment_done) - money(order.delivery_price), Decimal("0"))
     prices = {
         (product.name or "").strip().lower(): product.price_brutto
         for product in order.products
@@ -111,7 +104,7 @@ def _items_amount(order: Order, return_record: Return) -> Optional[Decimal]:
         )
         if not price:
             return None
-        total += _money(price) * int(item.get("quantity") or 1)
+        total += money(price) * int(item.get("quantity") or 1)
     return total
 
 
@@ -124,7 +117,7 @@ def _delivery_to_refund(db, order: Order, return_record: Return) -> Decimal:
     """Koszt dostawy, ktory mozna jeszcze oddac (raz na zamowienie)."""
     if _delivery_already_refunded(db, return_record):
         return Decimal("0.00")
-    return _money(order.delivery_price)
+    return money(order.delivery_price)
 
 
 def _delivery_already_refunded(db, return_record: Return) -> bool:
@@ -222,7 +215,7 @@ def _check_cod_settlement(
     order: Order,
 ) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
     """Zwraca (pending_message, pending_details) gdy pobranie nie jest jeszcze zaksiegowane."""
-    if not _is_cod_order(order) or not order.external_order_id:
+    if not is_cod(order) or not order.external_order_id:
         return None, None
 
     checkout_data, cf_error = allegro_api.get_checkout_form(access_token, order.external_order_id)
@@ -319,17 +312,17 @@ def _build_woo_refund_eligibility_details(
     from ..woocommerce_api.payments import classify_woo_payment_method
 
     kind = classify_woo_payment_method(order.payment_method)
-    is_cod = _is_cod_order(order) or kind == "cod"
+    paid_on_delivery = is_cod(order) or kind == "cod"
     details: Dict[str, Any] = {
         **bank_transfer,
         "platform": "woocommerce",
-        "refund_channel": "bank" if is_cod else "woo",
-        "allegro_status": "WOO_COD" if is_cod else "WOO_READY",
+        "refund_channel": "bank" if paid_on_delivery else "woo",
+        "allegro_status": "WOO_COD" if paid_on_delivery else "WOO_READY",
         "items": [],
         "returned_items": [],
         "woo_withdrawal_id": getattr(return_record, "woo_withdrawal_id", None),
     }
-    if is_cod:
+    if paid_on_delivery:
         details["cod_settlement_pending"] = False
         return (
             False,
@@ -384,7 +377,7 @@ def _refund_in_woo(
     from ..woocommerce_api.payments import classify_woo_payment_method
     from ..woocommerce_api.refunds import create_order_refund, list_order_refunds
 
-    if _is_cod_order(order) or classify_woo_payment_method(order.payment_method) == "cod":
+    if is_cod(order) or classify_woo_payment_method(order.payment_method) == "cod":
         raise _RefundRefused("Zamowienie Woo COD — uzyj zwrotu przelewem bankowym")
     items = _items_amount(order, return_record)
     if items is None:
@@ -404,7 +397,7 @@ def _refund_in_woo(
         raise _RefundRefused(f"Nie sprawdzono zwrotow w sklepie: {exc}") from exc
     if earlier:
         refund_id = earlier[0].get("id")
-        amount = abs(_money(earlier[0].get("amount")))
+        amount = abs(money(earlier[0].get("amount")))
     else:
         _check_amount(shown_amount, amount)
         result = create_order_refund(
@@ -456,8 +449,8 @@ def _refund_in_allegro(
     )
     if error:
         raise _RefundRefused(error)
-    items = _money(details["items_amount"])
-    delivery = _money(details["delivery_amount"])
+    items = money(details["items_amount"])
+    delivery = money(details["delivery_amount"])
     with_delivery = with_delivery and delivery > 0
     amount = items + delivery if with_delivery else items
     _check_amount(shown_amount, amount)

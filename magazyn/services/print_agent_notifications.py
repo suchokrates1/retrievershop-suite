@@ -41,18 +41,6 @@ def build_messenger_message(data: Dict[str, Any], print_success: bool = True) ->
     )
 
 
-def notify_messenger(
-    send_message: Callable[..., None],
-    data: Dict[str, Any],
-    print_success: bool,
-) -> None:
-    """Wywolaj funkcje wysylki, toleruj uproszczone monkeypatche testow."""
-    try:
-        send_message(data, print_success=print_success)
-    except TypeError:
-        send_message(data)
-
-
 class PrintAgentNotifier:
     """Obsluga powiadomien agenta drukowania."""
 
@@ -131,5 +119,4 @@ __all__ = [
     "PrintAgentNotifier",
     "build_label_error_message",
     "build_messenger_message",
-    "notify_messenger",
 ]

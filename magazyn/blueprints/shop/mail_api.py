@@ -2,48 +2,23 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
 
 from flask import Blueprint, jsonify, request
 
 from ...csrf_extension import csrf
 from ...services.email_service import send_contact_form_message, send_newsletter_welcome
-from ...settings_store import settings_store
+from .auth import shop_request_authorized
 
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("shop_mail_api", __name__)
 
 
-def _newsletter_secret() -> str:
-    return (
-        settings_store.get("NEWSLETTER_MAIL_SECRET")
-        or settings_store.get("WOO_WEBHOOK_SECRET")
-        or ""
-    )
-
-
-def _authorized(body: bytes) -> bool:
-    secret = _newsletter_secret()
-    if not secret:
-        return False
-    bearer = request.headers.get("Authorization", "")
-    if bearer.startswith("Bearer ") and hmac.compare_digest(bearer[7:].strip(), secret):
-        return True
-    signature = request.headers.get("X-RS-Mail-Signature", "")
-    if not signature:
-        return False
-    digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(digest, signature.strip())
-
-
 @bp.route("/api/shop-mail/newsletter-welcome", methods=["POST"])
 @csrf.exempt
 def newsletter_welcome():
-    body = request.get_data()
-    if not _authorized(body):
+    if not shop_request_authorized():
         logger.warning("newsletter-welcome: nieautoryzowane")
         return jsonify({"error": "unauthorized"}), 401
 
@@ -80,8 +55,7 @@ def newsletter_welcome():
 @bp.route("/api/shop-mail/contact", methods=["POST"])
 @csrf.exempt
 def contact_form():
-    body = request.get_data()
-    if not _authorized(body):
+    if not shop_request_authorized():
         logger.warning("shop-mail/contact: nieautoryzowane")
         return jsonify({"error": "unauthorized"}), 401
 

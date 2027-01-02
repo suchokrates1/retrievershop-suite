@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, render_template, abort, request, Response
 
+from ..domain.order_status_query import latest_status
 from ..db import get_session
 from ..models.orders import Order, OrderStatusLog
 from ..models.returns import Return
@@ -45,21 +46,6 @@ def _unix_to_datetime(ts):
         return datetime.fromtimestamp(int(ts), tz=timezone.utc)
     except (ValueError, TypeError, OSError):
         return None
-
-
-def _get_current_status(order):
-    """Okresl aktualny status zamowienia na podstawie historii."""
-    with get_session() as db:
-        last_log = (
-            db.query(OrderStatusLog)
-            .filter(OrderStatusLog.order_id == order.order_id)
-            .order_by(OrderStatusLog.timestamp.desc(), OrderStatusLog.id.desc())
-            .first()
-        )
-        if last_log:
-            return last_log.status
-    # Fallback
-    return "pobrano"
 
 
 @bp.route("/zamowienie/<token>")
@@ -99,7 +85,7 @@ def customer_order_page(token):
         order_total = products_total + delivery_cost
 
         # Status
-        current_status = _get_current_status(order)
+        current_status = latest_status(db, order.order_id, "pobrano")
         unclaimed_return = (
             db.query(Return)
             .filter(

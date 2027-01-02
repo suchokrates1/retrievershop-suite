@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_status
 from .. import allegro_api
 from ..db import get_session
 from ..domain.order_platform import is_woo_order
@@ -23,7 +24,7 @@ from ..settings_store import settings_store
 from .invoice_corrections import order_corrections, queue_correction
 from .order_status import add_order_status
 from .print_agent_storage import remove_order_labels
-from .return_refunds import _is_cod_order
+from ..domain.cod import is_cod
 from .return_stock import _restore_stock_for_return_item
 
 logger = logging.getLogger(__name__)
@@ -48,16 +49,6 @@ class OrderCancelResult:
 
 def can_cancel_order(current_status: str) -> bool:
     return current_status in CANCEL_ALLOWED_STATUSES
-
-
-def _current_order_status(db, order_id: str) -> str:
-    last = (
-        db.query(OrderStatusLog)
-        .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-        .first()
-    )
-    return last.status if last else "pobrano"
 
 
 def _restore_stock_for_order(db, order: Order) -> list[str]:
@@ -106,7 +97,7 @@ def mark_cancelled(
     towar jest w drodze i wroci jako zwrot.
     """
     lock_order(db, order.order_id)
-    current = _current_order_status(db, order.order_id)
+    current = latest_status(db, order.order_id, "pobrano")
     if current == "anulowano":
         return []
 
@@ -129,7 +120,7 @@ def apply_external_status(db, order_id: str, status: str, *, notes: str):
     """Status z Allegro lub sklepu. Anulowanie idzie wspolna droga."""
     if status == "anulowano":
         order = db.get(Order, order_id)
-        if order is None or _current_order_status(db, order_id) in ("anulowano", "zwrot"):
+        if order is None or latest_status(db, order_id, "pobrano") in ("anulowano", "zwrot"):
             return None
         mark_cancelled(db, order, notes=notes)
         return True
@@ -171,7 +162,7 @@ def process_cancel_refund(order: Order, reason: str) -> tuple[bool, str]:
     if not order.external_order_id:
         return False, "Brak external_order_id — nie mozna zainicjowac zwrotu Allegro"
 
-    if _is_cod_order(order):
+    if is_cod(order):
         return False, (
             "Zamowienie pobraniowe: zaznacz „Zwrócono pieniądze” "
             "(przelew reczny) albo rozlicz zwrot osobno."
@@ -197,7 +188,7 @@ def process_cancel_refund(order: Order, reason: str) -> tuple[bool, str]:
 def _refund_woo_order(order: Order, reason: str) -> tuple[bool, str]:
     from ..woocommerce_api.refunds import create_order_refund, list_order_refunds
 
-    if _is_cod_order(order):
+    if is_cod(order):
         return False, "Zamowienie pobraniowe: nie ma czego zwracac, zaznacz „Zwrócono pieniądze”"
 
     paid = Decimal(str(order.payment_done or 0))
@@ -233,7 +224,7 @@ def cancel_order(
         if not order:
             return OrderCancelResult("Nie znaleziono zamowienia", "error", not_found=True)
 
-        current = _current_order_status(db, order_id)
+        current = latest_status(db, order_id, "pobrano")
         if current == "anulowano":
             return OrderCancelResult("Zamowienie jest juz anulowane", "warning")
         if not can_cancel_order(current):

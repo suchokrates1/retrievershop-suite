@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import os
-import unicodedata
 from dataclasses import dataclass, replace
 from datetime import time as dt_time
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional
 
 from ..config import settings
@@ -22,40 +20,6 @@ def parse_time_str(value: str) -> dt_time:
         return dt_time.fromisoformat(value)
     except ValueError as exc:  # pragma: no cover - defensive
         raise ValueError(f"Invalid time value: {value}") from exc
-
-
-def is_cod_order(payment_method_cod: Any, payment_method: Any) -> bool:
-    """Return True when order should be treated as COD (pobranie)."""
-    cod_value = str(payment_method_cod or "").strip().lower()
-    if cod_value in {"1", "true", "t", "yes", "y"}:
-        return True
-
-    method = str(payment_method or "").strip().lower()
-    method_ascii = unicodedata.normalize("NFKD", method).encode("ascii", "ignore").decode("ascii")
-    return any(token in method_ascii for token in ("pobran", "cod", "cash on delivery"))
-
-
-def calculate_cod_amount(order_data: dict) -> Decimal:
-    """Return COD amount as sum(products) + delivery rounded to 2 decimals."""
-    total = Decimal("0")
-    for product in order_data.get("products", []):
-        try:
-            price = Decimal(str(product.get("price_brutto") or "0"))
-        except (InvalidOperation, TypeError):
-            price = Decimal("0")
-        try:
-            qty = int(product.get("quantity") or 1)
-        except (ValueError, TypeError):
-            qty = 1
-        total += price * Decimal(qty)
-
-    try:
-        delivery_price = Decimal(str(order_data.get("delivery_price") or "0"))
-    except (InvalidOperation, TypeError):
-        delivery_price = Decimal("0")
-
-    total += delivery_price
-    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 @dataclass
@@ -115,7 +79,5 @@ class AgentConfig:
 __all__ = [
     "AgentConfig",
     "ConfigError",
-    "calculate_cod_amount",
-    "is_cod_order",
     "parse_time_str",
 ]

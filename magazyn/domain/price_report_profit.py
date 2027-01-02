@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Optional
 
+from .money import decimal_or
 from ..models.allegro import AllegroOffer
 from ..models.price_reports import PriceReportItem
 from ..models.products import ProductSize, ShippingThreshold
@@ -16,15 +17,6 @@ DEFAULT_SHIPPING_COST = Decimal("8.99")
 DEFAULT_PACKAGING_COST = Decimal("0.16")
 
 
-def _to_decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
-    try:
-        if value is None:
-            return default
-        return Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        return default
-
-
 def _round_float(value: Decimal) -> float:
     return round(float(value), 2)
 
@@ -34,7 +26,7 @@ def _average_purchase_price(session, product_size: ProductSize) -> Decimal:
     qty = int(product_size.quantity or 0)
     if qty <= 0:
         return Decimal("0")
-    return _to_decimal(product_size.stock_value) / Decimal(qty)
+    return decimal_or(product_size.stock_value) / Decimal(qty)
 
 
 def _shipping_cost_for_price(session, our_price: Decimal) -> Decimal:
@@ -42,8 +34,8 @@ def _shipping_cost_for_price(session, our_price: Decimal) -> Decimal:
         ShippingThreshold.min_order_value.desc()
     ).all()
     for threshold in thresholds:
-        if our_price >= _to_decimal(threshold.min_order_value):
-            return _to_decimal(threshold.shipping_cost, DEFAULT_SHIPPING_COST)
+        if our_price >= decimal_or(threshold.min_order_value):
+            return decimal_or(threshold.shipping_cost, DEFAULT_SHIPPING_COST)
     return DEFAULT_SHIPPING_COST
 
 
@@ -108,9 +100,9 @@ def calculate_report_item_profit(
     packaging_cost: Any = DEFAULT_PACKAGING_COST,
 ) -> dict[str, Any]:
     """Oblicz dane zysku dla pozycji raportu cenowego."""
-    our_price = _to_decimal(item.our_price)
-    competitor_price = _to_decimal(item.competitor_price)
-    packaging = _to_decimal(packaging_cost, DEFAULT_PACKAGING_COST)
+    our_price = decimal_or(item.our_price)
+    competitor_price = decimal_or(item.competitor_price)
+    packaging = decimal_or(packaging_cost, DEFAULT_PACKAGING_COST)
 
     offer = session.query(AllegroOffer).filter(
         AllegroOffer.offer_id == item.offer_id,

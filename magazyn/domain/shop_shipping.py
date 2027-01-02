@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Optional
 
+from .money import money_or
 from ..settings_store import settings_store
 
 logger = logging.getLogger(__name__)
@@ -35,18 +36,11 @@ TEMPLATE_TO_SIZE = {
 }
 
 
-def _to_decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
-    try:
-        return Decimal(str(value)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-    except Exception:
-        return default
-
-
 def _settings_cost(key: str, default: Decimal) -> Decimal:
     raw = settings_store.get(key)
     if raw is None or raw == "":
         return default
-    return _to_decimal(raw, default)
+    return money_or(raw, default)
 
 
 def resolve_parcel_size(template_or_method: Optional[str] = None) -> str:
@@ -115,13 +109,13 @@ def extract_rate_from_shipment(details: dict) -> Optional[Decimal]:
     selected = details.get("selected_offer") or {}
     rate = selected.get("rate")
     if rate is not None:
-        return _to_decimal(rate)
+        return money_or(rate)
 
     for offer in details.get("offers") or []:
         if not isinstance(offer, dict):
             continue
         if offer.get("rate") is not None:
-            return _to_decimal(offer["rate"])
+            return money_or(offer["rate"])
     return None
 
 
@@ -161,7 +155,7 @@ def get_stored_seller_shipping(order) -> Optional[dict[str, Any]]:
     if "seller_shipping_cost" not in meta:
         return None
     return {
-        "cost": _to_decimal(meta.get("seller_shipping_cost")),
+        "cost": money_or(meta.get("seller_shipping_cost")),
         "source": meta.get("seller_shipping_source") or "api",
         "is_estimated": False,
     }
@@ -175,7 +169,7 @@ def store_seller_shipping_on_order(
 ) -> None:
     """Zapisz koszt wysyłki sprzedawcy w products_json.meta (bez migracji)."""
     products, meta = parse_order_products_payload(getattr(order, "products_json", None))
-    meta["seller_shipping_cost"] = str(_to_decimal(cost))
+    meta["seller_shipping_cost"] = str(money_or(cost))
     meta["seller_shipping_source"] = source
     order.products_json = dump_order_products_payload(products, meta)
 
@@ -215,7 +209,7 @@ def resolve_seller_shipping_cost(order) -> dict[str, Any]:
         calc_price = try_calculate_shipment_price(order_data)
         if calc_price is not None:
             return {
-                "cost": _to_decimal(calc_price),
+                "cost": money_or(calc_price),
                 "source": "api",
                 "is_estimated": False,
                 "channel": None,

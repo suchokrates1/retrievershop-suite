@@ -7,7 +7,7 @@ from sqlalchemy import text
 from magazyn.db import get_session
 from magazyn.factory import create_app
 from magazyn.parsing import parse_offer_title, parse_product_info
-from magazyn.services.order_sync import match_product_to_warehouse
+from magazyn.domain.title_matching import match_product_to_warehouse
 
 
 def main() -> int:

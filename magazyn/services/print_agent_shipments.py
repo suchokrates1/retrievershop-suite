@@ -7,7 +7,7 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..domain.carriers import CARRIER_ALLEGRO, carrier_from_name
-from .print_agent_config import calculate_cod_amount, is_cod_order
+from ..domain.cod import calculate_cod_amount, is_cod_order
 
 MAX_PICKUP_STREET_LENGTH = 35
 

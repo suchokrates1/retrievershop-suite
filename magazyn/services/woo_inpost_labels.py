@@ -23,7 +23,7 @@ def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
     from .print_agent_errors import ApiError
 
     state_key = f"inpost_shipment:{order_id}"
-    stored = agent._load_state_value(state_key)
+    stored = agent.storage.load_state_value(state_key)
     order_data = getattr(agent, "last_order_data", None) or {}
     has_order_data = str(order_data.get("order_id") or "") == str(order_id)
     if not has_order_data:
@@ -39,19 +39,19 @@ def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
             raise ApiError(str(exc)) from exc
         shipment_id = str(found["id"]) if found else None
         if shipment_id:
-            agent._save_state_value(state_key, shipment_id)
+            agent.storage.save_state_value(state_key, shipment_id)
     if not shipment_id and not has_order_data:
         agent.logger.warning("Woo %s: nie ma jeszcze przesylki InPost", order_id)
         return []
     if shipment_id:
         agent.logger.info("Woo %s: dokanczam przesylke InPost %s", order_id, shipment_id)
     else:
-        agent._save_state_value(
+        agent.storage.save_state_value(
             state_key, _CREATING_PREFIX + datetime.now().isoformat(timespec="seconds")
         )
 
     def _persist_shipment_id(new_shipment_id: str) -> None:
-        agent._save_state_value(state_key, new_shipment_id)
+        agent.storage.save_state_value(state_key, new_shipment_id)
         agent.logger.info("Woo %s: zapisano InPost shipment_id=%s", order_id, new_shipment_id)
 
     try:
@@ -62,9 +62,9 @@ def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
         )
     except InpostShipxError as exc:
         agent.logger.error("InPost ShipX blad dla %s: %s", order_id, exc)
-        current = agent._load_state_value(state_key) or ""
+        current = agent.storage.load_state_value(state_key) or ""
         if current.startswith(_CREATING_PREFIX) and not exc.uncertain:
-            agent._save_state_value(state_key, None)
+            agent.storage.save_state_value(state_key, None)
         raise ApiError(str(exc)) from exc
 
     shipping_cost = result.get("shipping_cost")

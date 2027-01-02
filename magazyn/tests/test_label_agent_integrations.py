@@ -1,26 +1,8 @@
 """Testy regresyjne dla integracji runtime LabelAgent."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock
 
-from magazyn.services.label_agent_integrations import create_allegro_shipment
 from magazyn.services.print_agent_runtime_shipments import get_order_packages_from_shipment_management
-
-
-def test_create_allegro_shipment_uses_agent_factory():
-    creator = Mock()
-    creator.create.return_value = [{"shipment_id": "ship-1"}]
-    shipment_creator_factory = Mock(return_value=creator)
-    agent = SimpleNamespace(
-        _shipment_creator=shipment_creator_factory,
-        last_order_data={"order_id": "allegro_test"},
-    )
-
-    result = create_allegro_shipment(agent, "allegro_test", "checkout-1")
-
-    assert result == [{"shipment_id": "ship-1"}]
-    shipment_creator_factory.assert_called_once_with()
-    creator.create.assert_called_once_with("allegro_test", "checkout-1", agent.last_order_data)
 
 
 def test_get_order_packages_creates_new_shipment_without_mapping():

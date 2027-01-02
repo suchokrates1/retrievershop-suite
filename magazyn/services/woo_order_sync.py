@@ -8,15 +8,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_status, latest_status_entry
 from ..db import get_session
-from ..models.orders import Order, OrderStatusLog
+from ..models.orders import Order
 from ..notifications.alerts import send_critical_alert
 from ..woocommerce_api import WooClient, WooClientError
 from ..woocommerce_api.orders import fetch_order, fetch_orders, parse_woo_order_to_data
 from .order_cancel import can_cancel_order, mark_cancelled
-from .order_status import add_order_status, latest_statuses_map
+from .order_status import add_order_status
 from .order_sync import sync_order_from_data
 from ..settings_store import settings_store
 
@@ -61,12 +61,7 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
     with get_session() as db:
         existing = db.query(Order).filter(Order.order_id == order_id).first()
         if existing:
-            latest = (
-                db.query(OrderStatusLog)
-                .filter(OrderStatusLog.order_id == existing.order_id)
-                .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-                .first()
-            )
+            latest = latest_status_entry(db, existing.order_id)
             # Nie wskrzeszaj zamowien anulowanych w magazynie (stare processing z Woo)
             if latest and latest.status == "anulowano":
                 return {
@@ -124,7 +119,7 @@ def _close_existing_order(order_id: str, woo_status: str, refunds: list[dict]) -
         order = db.get(Order, order_id)
         if order is None:
             return result
-        status = latest_statuses_map(db, [order_id]).get(order_id, "pobrano")
+        status = latest_status(db, order_id, "pobrano")
         if can_cancel_order(status):
             mark_cancelled(db, order, notes=f"WooCommerce: {woo_status}")
             result["cancelled"] = True

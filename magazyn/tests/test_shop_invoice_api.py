@@ -21,7 +21,7 @@ def _auth_headers(secret: str = "sekret", body: bytes = b"") -> dict:
 
 def test_invoice_status_unauthorized(client, monkeypatch):
     monkeypatch.setattr(
-        "magazyn.blueprints.shop.invoice_api.settings_store.get",
+        "magazyn.blueprints.shop.auth.settings_store.get",
         lambda key, default=None: "sekret" if "SECRET" in key else default,
     )
     resp = client.get("/api/shop/orders/123/invoice/status")
@@ -30,7 +30,7 @@ def test_invoice_status_unauthorized(client, monkeypatch):
 
 def test_invoice_status_available(client, app, monkeypatch):
     monkeypatch.setattr(
-        "magazyn.blueprints.shop.invoice_api.settings_store.get",
+        "magazyn.blueprints.shop.auth.settings_store.get",
         lambda key, default=None: "sekret" if "SECRET" in key else default,
     )
     with app.app_context():
@@ -61,7 +61,7 @@ def test_invoice_status_available(client, app, monkeypatch):
 
 def test_invoice_status_missing(client, app, monkeypatch):
     monkeypatch.setattr(
-        "magazyn.blueprints.shop.invoice_api.settings_store.get",
+        "magazyn.blueprints.shop.auth.settings_store.get",
         lambda key, default=None: "sekret" if "SECRET" in key else default,
     )
     with app.app_context():
@@ -88,7 +88,7 @@ def test_invoice_status_missing(client, app, monkeypatch):
 
 def test_invoice_pdf_download(client, app, monkeypatch):
     monkeypatch.setattr(
-        "magazyn.blueprints.shop.invoice_api.settings_store.get",
+        "magazyn.blueprints.shop.auth.settings_store.get",
         lambda key, default=None: "sekret" if "SECRET" in key else default,
     )
     pdf = b"%PDF-1.4 " + b"x" * 200

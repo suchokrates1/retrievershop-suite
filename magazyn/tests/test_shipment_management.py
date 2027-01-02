@@ -13,7 +13,7 @@ from magazyn.allegro_api.shipment_management import (
     cancel_shipment,
     invalidate_delivery_services_cache,
 )
-from magazyn.services.print_agent_config import calculate_cod_amount
+from magazyn.domain.cod import calculate_cod_amount
 
 
 # --------------- helpers ---------------

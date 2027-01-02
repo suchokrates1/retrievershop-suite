@@ -21,6 +21,8 @@ from sqlalchemy import or_ as db_or
 from sqlalchemy.orm import Session
 
 
+from .cod import order_sale_price
+
 logger = logging.getLogger(__name__)
 
 BILLING_SETTLED_AFTER = 45 * 24 * 3600
@@ -294,20 +296,7 @@ class FinancialCalculator:
         return total_cost
 
     def _get_sale_price(self, order) -> Decimal:
-        payment_method_cod = getattr(order, 'payment_method_cod', False)
-        payment_method_str = str(getattr(order, 'payment_method', '') or '')
-        is_cod = bool(payment_method_cod) or 'pobranie' in payment_method_str.lower()
-        if is_cod and hasattr(order, 'products'):
-            try:
-                products_total = sum(
-                    Decimal(str(p.price_brutto or 0)) * p.quantity
-                    for p in order.products
-                )
-                delivery = Decimal(str(getattr(order, 'delivery_price', None) or 0))
-                return products_total + delivery
-            except Exception:
-                return Decimal(str(order.payment_done or 0))
-        return Decimal(str(order.payment_done or 0))
+        return order_sale_price(order)
 
     @staticmethod
     def get_manual_order_fees(order) -> Optional[Decimal]:
@@ -794,7 +783,7 @@ class FinancialCalculator:
         from ..models.orders import Order, OrderProduct
         from ..models.returns import Return
         from ..models.settings import FixedCost
-        from ..services.order_status import latest_statuses_map
+        from .order_status_query import latest_statuses_map
         from ..status_config import STATS_EXCLUDED_STATUSES
         from .partial_returns import load_partial_returns
         from sqlalchemy import func, select

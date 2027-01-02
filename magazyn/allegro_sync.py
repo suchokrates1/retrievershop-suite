@@ -1,7 +1,5 @@
 from datetime import datetime, timezone
 import logging
-import re
-import unicodedata
 from decimal import Decimal, InvalidOperation
 from collections.abc import Mapping
 
@@ -11,37 +9,16 @@ from . import allegro_api
 from .models.allegro import AllegroOffer
 from .models.products import Product, ProductSize
 from .db import get_session
-from .parsing import parse_offer_title, normalize_color
+from .domain.catalog import color_components, color_key
+from .parsing import parse_offer_title
 from .services.offer_catalog import refresh_offers_catalog
-from .services.order_sync import match_product_to_warehouse
+from .domain.title_matching import match_product_to_warehouse
 from .metrics import ALLEGRO_SYNC_ERRORS_TOTAL
 from .domain import allegro_prices
 from .domain.allegro_offer_upsert import upsert_offer_from_api
 from .settings_store import SettingsPersistenceError
 
 logger = logging.getLogger(__name__)
-
-
-_COLOR_COMPONENT_PATTERN = re.compile(r"[\s/\-]+")
-
-
-def _normalize_color_key(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value or "")
-    stripped = "".join(char for char in normalized if not unicodedata.combining(char))
-    return stripped.casefold().strip()
-
-
-def _normalized_product_color_components(value: str) -> set[str]:
-    components: set[str] = set()
-    for component in _COLOR_COMPONENT_PATTERN.split(value or ""):
-        component = component.strip()
-        if not component:
-            continue
-        normalized_component = normalize_color(component)
-        key = _normalize_color_key(normalized_component)
-        if key:
-            components.add(key)
-    return components
 
 
 PAGE_SIZE = 100
@@ -126,22 +103,12 @@ def _size_from_title(session, title: str) -> ProductSize | None:
         .filter(Product.name == name, ProductSize.size == size)
         .all()
     )
-    color_key = _normalize_color_key(normalize_color(color))
-    if not color_key:
+    wanted = color_key(color)
+    if not wanted:
         found = next((ps for ps in sizes if not ps.product.color), None)
     else:
-        found = next(
-            (
-                ps for ps in sizes
-                if _normalize_color_key(normalize_color(ps.product.color or "")) == color_key
-            ),
-            None,
-        ) or next(
-            (
-                ps for ps in sizes
-                if color_key in _normalized_product_color_components(ps.product.color or "")
-            ),
-            None,
+        found = next((ps for ps in sizes if color_key(ps.product.color) == wanted), None) or next(
+            (ps for ps in sizes if wanted in color_components(ps.product.color)), None
         )
     if found or not (name and size):
         return found

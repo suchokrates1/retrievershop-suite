@@ -10,11 +10,12 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, MutableMapping, Optional
 
-from sqlalchemy import desc, text
+from sqlalchemy import text
 
+from ..domain.order_status_query import latest_status_entry
 from ..db import db_connect, get_session
 from ..domain.product_short_names import size_short_name
-from ..models.orders import OrderProduct, OrderStatusLog
+from ..models.orders import OrderProduct
 from ..models.printing import PrintedOrder, ScanLog
 from ..parsing import parse_product_info
 from ..services.order_status import add_order_status
@@ -195,16 +196,11 @@ def check_and_auto_pack(
         return AutoPackResult(status="invalid_scan")
 
     with get_session() as db_session:
-        latest_status = (
-            db_session.query(OrderStatusLog)
-            .filter(OrderStatusLog.order_id == order_id)
-            .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-            .first()
-        )
-        current_status = latest_status.status if latest_status else "nieznany"
+        latest_entry = latest_status_entry(db_session, order_id)
+        current_status = latest_entry.status if latest_entry else "nieznany"
         target_log.info("Auto-pack: order_id=%s, current_status=%s", order_id, current_status)
 
-        if not latest_status or latest_status.status != AUTO_PACK_REQUIRED_STATUS:
+        if not latest_entry or latest_entry.status != AUTO_PACK_REQUIRED_STATUS:
             target_log.info("Auto-pack: Status nie jest '%s' - pomijam", AUTO_PACK_REQUIRED_STATUS)
             return AutoPackResult(status="wrong_status", order_id=order_id)
 

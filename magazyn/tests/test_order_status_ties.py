@@ -4,13 +4,11 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-import pytest
 
 from magazyn.db import get_session
 from magazyn.domain.order_status_query import latest_status_log_ids
 from magazyn.models.orders import Order, OrderStatusLog
 from magazyn.repositories.order_repository import OrderRepository
-from magazyn.services import order_cancel, order_item_edit
 from magazyn.services.order_status import add_order_status
 
 SAME = datetime(2026, 12, 26, 13, 21, 8)
@@ -59,13 +57,6 @@ def test_pozniejszy_czas_wygrywa_z_wyzszym_id(app):
         db.flush()
         latest = db.query(OrderStatusLog).filter(OrderStatusLog.id.in_(latest_status_log_ids()))
         assert [log.status for log in latest] == ["wydrukowano"]
-
-
-@pytest.mark.parametrize("module", [order_cancel, order_item_edit])
-def test_biezacy_status_przy_edycji_i_anulowaniu(app, module):
-    _order("pobrano", "wydrukowano")
-    with get_session() as db:
-        assert module._current_order_status(db, "ord_tie") == "wydrukowano"
 
 
 def test_zapytania_nie_wybieraja_statusu_po_samym_czasie():

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_status
 from ..allegro_api.orders import (
     ALLEGRO_FULFILLMENT_MAP,
     fetch_allegro_order_detail,
@@ -107,13 +107,7 @@ def _sync_order_fulfillment(db, order: Order, log: logging.Logger) -> str:
     if derived_status == "anulowano":
         new_status = "anulowano"
 
-    current_log = (
-        db.query(OrderStatusLog)
-        .filter(OrderStatusLog.order_id == order.order_id)
-        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-        .first()
-    )
-    current_status = current_log.status if current_log else None
+    current_status = latest_status(db, order.order_id)
 
     if current_status == new_status:
         return "unchanged"

@@ -6,7 +6,7 @@ from magazyn.db import get_session
 from magazyn.factory import create_app
 from magazyn.models.allegro import AllegroOffer
 from magazyn.parsing import parse_offer_title
-from magazyn.services.order_sync import match_product_to_warehouse
+from magazyn.domain.title_matching import match_product_to_warehouse
 
 
 def _resolve_offer_link(db, offer: AllegroOffer):

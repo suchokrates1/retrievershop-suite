@@ -36,7 +36,6 @@ class PrintAgentReportService:
         logger: logging.Logger,
         config_provider: Callable[[], Any],
         send_report: Callable[[str, list[str]], None],
-        summary_provider: Callable[..., Optional[Dict[str, Any]]],
         load_state: Callable[[str], Optional[str]],
         save_state: Callable[[str, Optional[str]], None],
         now: Callable[[], datetime] = datetime.now,
@@ -44,7 +43,6 @@ class PrintAgentReportService:
         self.logger = logger
         self.config_provider = config_provider
         self.send_report = send_report
-        self.summary_provider = summary_provider
         self.load_state = load_state
         self.save_state = save_state
         self.now = now
@@ -111,7 +109,7 @@ class PrintAgentReportService:
         if last_weekly_report and current_time - last_weekly_report < timedelta(days=7):
             return
 
-        summary = self.summary_provider(days=7)
+        summary = self.get_period_summary(days=7)
         if not summary:
             return
 
@@ -136,7 +134,7 @@ class PrintAgentReportService:
         days_in_previous_month = (previous_month_end - previous_month_start).days + 1
         month_name = MONTH_NAMES[previous_month_end.month - 1]
 
-        summary = self.summary_provider(
+        summary = self.get_period_summary(
             days=days_in_previous_month,
             end_date=previous_month_end,
             include_fixed_costs=True,

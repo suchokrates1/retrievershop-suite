@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from magazyn.services import label_agent_integrations as integrations
+
 
 
 
@@ -11,9 +13,9 @@ def test_history_page_shows_reprint_form(app_mod, client, login, monkeypatch):
         "last_order_data": {"name": "N", "color": "C", "size": "S", "courier_code": "K"},
     }
     monkeypatch.setattr(
-        app_mod.label_agent, "load_printed_orders", lambda: [item]
+        app_mod.label_agent.storage, "load_printed_orders", lambda: [item]
     )
-    monkeypatch.setattr(app_mod.label_agent, "load_queue", lambda: [])
+    monkeypatch.setattr(app_mod.label_agent.storage, "load_queue", lambda: [])
     resp = client.get("/history")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
@@ -34,21 +36,21 @@ def test_history_page_shows_reprint_form(app_mod, client, login, monkeypatch):
 
 
 def test_reprint_route_uses_api(app_mod, client, login, monkeypatch):
-    monkeypatch.setattr(app_mod.label_agent, "load_queue", lambda: [])
+    monkeypatch.setattr(app_mod.label_agent.storage, "load_queue", lambda: [])
     monkeypatch.setattr(
-        app_mod.label_agent,
+        integrations,
         "get_order_packages",
-        lambda oid: [{"package_id": "p1", "courier_code": "c1"}],
+        lambda agent, oid: [{"package_id": "p1", "courier_code": "c1"}],
     )
     monkeypatch.setattr(
-        app_mod.label_agent, "get_label", lambda code, pid: ("data", "pdf")
+        integrations, "get_label", lambda agent, code, pid: ("data", "pdf")
     )
     called = {"n": 0}
 
-    def fake_print(data, ext, oid):
+    def fake_print(agent, data, ext, oid):
         called["n"] += 1
 
-    monkeypatch.setattr(app_mod.label_agent, "print_label", fake_print)
+    monkeypatch.setattr(integrations, "print_label", fake_print)
     resp = client.post("/history/reprint/1")
     assert resp.status_code == 302
     assert called["n"] == 1
@@ -58,7 +60,7 @@ def test_reprint_logs_exception(app_mod, client, login, monkeypatch):
     def raise_error():
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(app_mod.label_agent, "load_queue", raise_error)
+    monkeypatch.setattr(app_mod.label_agent.storage, "load_queue", raise_error)
 
     logged = {}
 

@@ -8,16 +8,12 @@ from typing import Any
 
 from sqlalchemy import func
 
+from ..domain.cod import is_cod
 from ..models.orders import Order, OrderProduct
 from ..models.returns import Return
 from ..status_config import STATS_EXCLUDED_STATUSES
-from .order_status import latest_statuses_map
-from .stats_support import StatsFilters, to_ts
-
-
-def is_cod(order: Order) -> bool:
-    method = (order.payment_method or "").lower()
-    return bool(order.payment_method_cod) or ("pobranie" in method)
+from ..domain.order_status_query import latest_statuses_map
+from .stats_support import StatsFilters
 
 
 def order_products_map(db: Any, order_ids: list[str]) -> dict[str, dict[str, Decimal | int]]:
@@ -110,15 +106,6 @@ def bucket_key(ts: int, granularity: str) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
-def period_offsets(filters: StatsFilters) -> tuple[int, int, int, int]:
-    current_start = to_ts(filters.date_from)
-    current_end = to_ts(filters.date_to)
-    period_len = filters.date_to - filters.date_from
-    prev_start = to_ts(filters.date_from - period_len)
-    prev_end = current_start
-    return current_start, current_end, prev_start, prev_end
-
-
 __all__ = [
     "bucket_key",
     "exclude_cancelled_orders",
@@ -128,6 +115,5 @@ __all__ = [
     "order_matches",
     "order_products_map",
     "order_revenue",
-    "period_offsets",
     "returned_orders_count",
 ]

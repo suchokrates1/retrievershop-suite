@@ -19,12 +19,13 @@ import requests
 from sqlalchemy.orm import Session
 
 from magazyn.constants import SIZE_ALIASES, normalize_size_token
+from magazyn.domain.catalog import detect_category, detect_series, series_key
 from magazyn.models.products import Product, ProductSize
 from magazyn.models.tiptop import TipTopProduct, TipTopProductLink, TipTopVariant
 from magazyn.services.product_matching import (
-    _extract_category,
-    _extract_model_series,
     _normalize_name,
+    _same_category,
+    colors_match,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,22 +77,6 @@ class CatalogSyncResult:
     errors: list[str] = field(default_factory=list)
 
 
-def _normalize_color(value: str | None) -> str:
-    if not value:
-        return ""
-    text = value.strip().lower()
-    # TipTop sometimes uses "granatowy" etc.
-    aliases = {
-        "granatowy": "niebieski",
-        "bananowy": "żółty",
-        "bananowe": "żółty",
-        "liliowy": "fioletowy",
-        "liliowe": "fioletowy",
-        "khaki": "zielony",
-    }
-    return aliases.get(text, text)
-
-
 def _normalize_size_label(value: str | None) -> str:
     if not value:
         return ""
@@ -113,15 +98,6 @@ def _normalize_size_label(value: str | None) -> str:
     mapped = SIZE_ALIASES.get(token, token)
     canonical = normalize_size_token(mapped)
     return canonical or mapped
-
-
-def _colors_match(a: str, b: str) -> bool:
-    ca, cb = _normalize_color(a), _normalize_color(b)
-    if not ca or not cb:
-        return True
-    if ca in cb or cb in ca:
-        return True
-    return ca[:4] == cb[:4]
 
 
 def _sizes_match(a: str, b: str) -> bool:
@@ -409,20 +385,17 @@ def score_variant_match(
 ) -> float | None:
     """Score TipTop variant vs warehouse ProductSize; None = no match."""
     mag_name = product.name or ""
-    mag_series = (product.series or "").lower() or _extract_model_series(mag_name)
-    tip_series = _extract_model_series(tip_name)
-    tip_cat = _extract_category(tip_name)
-    mag_cat = (product.category or "") or _extract_category(mag_name)
+    mag_series = series_key(product.series or detect_series(mag_name))
+    tip_series = series_key(detect_series(tip_name))
 
-    if tip_cat and mag_cat and tip_cat != mag_cat:
+    if not _same_category(product, detect_category(tip_name)):
         return None
-    if tip_series and mag_series and tip_series != mag_series.lower():
-        # allow partial containment
-        if tip_series not in mag_series and mag_series not in tip_series:
-            return None
+    # Zawieranie wystarcza: "front line" i "front line premium".
+    if tip_series not in mag_series and mag_series not in tip_series:
+        return None
     if tip_size and not _sizes_match(tip_size, size.size or ""):
         return None
-    if tip_color and product.color and not _colors_match(tip_color, product.color):
+    if tip_color and product.color and not colors_match(tip_color, product.color):
         return None
 
     tip_words = _normalize_name(tip_name)
@@ -433,11 +406,11 @@ def score_variant_match(
     if not common:
         return None
     score = len(common) / len(tip_words | mag_words)
-    if tip_series and mag_series and tip_series == mag_series.lower():
+    if tip_series and mag_series and tip_series == mag_series:
         score += 0.4
     if tip_size and _sizes_match(tip_size, size.size or ""):
         score += 0.3
-    if tip_color and product.color and _colors_match(tip_color, product.color):
+    if tip_color and product.color and colors_match(tip_color, product.color):
         score += 0.2
     if "truelove" in tip_words:
         score += 0.05

@@ -21,7 +21,7 @@ def test_import_invoice_file_real(app_mod):
         },
         {
             "name": "Szelki dla psa Truelove Front Line Premium",
-            "color": "niebieskie",
+            "color": "niebieski",
             "size": "XL",
             "qty": 5,
             "price": 134.33,
@@ -29,7 +29,7 @@ def test_import_invoice_file_real(app_mod):
         },
         {
             "name": "Szelki dla psa Truelove Front Line Premium",
-            "color": "niebieskie",
+            "color": "niebieski",
             "size": "L",
             "qty": 5,
             "price": 134.33,
@@ -37,7 +37,7 @@ def test_import_invoice_file_real(app_mod):
         },
         {
             "name": "Profesjonalne szelki dla psa Truelove Front Line Premium",
-            "color": "czerwone",
+            "color": "czerwony",
             "size": "XL",
             "qty": 5,
             "price": 134.33,
@@ -45,7 +45,7 @@ def test_import_invoice_file_real(app_mod):
         },
         {
             "name": "Profesjonalne szelki dla psa Truelove Front Line Premium",
-            "color": "czerwone",
+            "color": "czerwony",
             "size": "L",
             "qty": 10,
             "price": 134.33,
@@ -53,7 +53,7 @@ def test_import_invoice_file_real(app_mod):
         },
         {
             "name": "Szelki dla psa Truelove Front Line Premium",
-            "color": "fioletowe",
+            "color": "fioletowy",
             "size": "XL",
             "qty": 5,
             "price": 134.33,
@@ -85,7 +85,7 @@ def test_import_invoice_file_real(app_mod):
         },
         {
             "name": "Szelki dla psa Truelove Front Line Premium",
-            "color": "brązowe",
+            "color": "brązowy",
             "size": "XL",
             "qty": 5,
             "price": 134.33,

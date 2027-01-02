@@ -9,6 +9,7 @@ from typing import Iterable, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from .money import money
 from ..models.allegro import AllegroPriceHistory
 
 TWOPLACES = Decimal("0.01")
@@ -16,12 +17,6 @@ TWOPLACES = Decimal("0.01")
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _to_decimal(value) -> Decimal:
-    if isinstance(value, Decimal):
-        return value.quantize(TWOPLACES)
-    return Decimal(value).quantize(TWOPLACES)
 
 
 def record_price_point(
@@ -39,7 +34,7 @@ def record_price_point(
     if isinstance(recorded_at, datetime):
         recorded_at = recorded_at.astimezone(timezone.utc).isoformat()
 
-    price_value = _to_decimal(price)
+    price_value = money(price)
 
     session.add(
         AllegroPriceHistory(
@@ -82,8 +77,8 @@ def generate_trend_report(
     for offer_id, product_size_id, min_price, max_price, count in rows:
         if min_price is None or max_price is None:
             continue
-        min_price = _to_decimal(min_price)
-        max_price = _to_decimal(max_price)
+        min_price = money(min_price)
+        max_price = money(max_price)
         change = (max_price - min_price).quantize(TWOPLACES)
         trends.append(
             {

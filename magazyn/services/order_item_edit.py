@@ -7,13 +7,13 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Optional
 
-from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_status
 from ..db import consume_stock, get_session
 from ..domain.offer_mapping import MATCH_MANUAL
 from ..domain.sale_costs import sale_line_costs
 from ..domain.stock_locks import lock_sizes
-from ..models.orders import Order, OrderProduct, OrderStatusLog
+from ..models.orders import Order, OrderProduct
 from ..models.products import Product, ProductSize, Sale
 from .order_status import add_order_status
 from .return_stock import _restore_stock_for_return_item
@@ -38,16 +38,6 @@ class OrderItemEditResult:
 
 def can_edit_order_items(current_status: str) -> bool:
     return current_status not in EDIT_BLOCKED_STATUSES
-
-
-def _current_order_status(db, order_id: str) -> str:
-    last = (
-        db.query(OrderStatusLog)
-        .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-        .first()
-    )
-    return last.status if last else "pobrano"
 
 
 def _product_family_key(product: Product) -> tuple:
@@ -202,7 +192,7 @@ def list_variant_options(
                 "price_brutto": float(op.price_brutto) if op.price_brutto is not None else None,
             },
             "variants": variants,
-            "can_edit": can_edit_order_items(_current_order_status(db, order_id)),
+            "can_edit": can_edit_order_items(latest_status(db, order_id, "pobrano")),
         }
 
 
@@ -229,7 +219,7 @@ def edit_order_item_variant(
         if not order:
             return OrderItemEditResult("Nie znaleziono zamowienia", "error", not_found=True)
 
-        current_status = _current_order_status(db, order_id)
+        current_status = latest_status(db, order_id, "pobrano")
         if not can_edit_order_items(current_status):
             return OrderItemEditResult(
                 f"Edycja wariantu niedostepna w statusie „{current_status}”",

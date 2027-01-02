@@ -29,7 +29,7 @@ from magazyn.factory import create_app
 from magazyn.models.orders import Order, OrderProduct
 from magazyn.models.products import ProductSize, Sale
 from magazyn.parsing import parse_product_info
-from magazyn.services.order_sync import match_product_to_warehouse
+from magazyn.domain.title_matching import match_product_to_warehouse
 from magazyn.settings_store import settings_store
 
 WARSAW = ZoneInfo("Europe/Warsaw")

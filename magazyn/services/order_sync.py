@@ -4,322 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import secrets
-import unicodedata
 from collections.abc import Callable
 from typing import Optional
 
-from sqlalchemy import func
 
-from ..constants import normalize_size_token, resolve_product_alias
 from ..domain.offer_mapping import MATCH_MANUAL, resolve_item
 from ..models.orders import Order, OrderProduct, OrderStatusLog
-from ..models.products import Product, ProductSize, Sale
+from ..models.products import Sale
 from .offer_catalog import ensure_offer_known
 from .order_status import add_order_status
 
 
 logger = logging.getLogger(__name__)
-
-
-def _strip_diacritics_ord(text: str) -> str:
-    if not text:
-        return ""
-    # NFKD nie rozkłada polskiego ł/Ł — mapuj explicite przed normalizacją.
-    text = text.replace("Ł", "L").replace("ł", "l")
-    normalized = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
-
-
-_COLOR_CANONICAL_MAP = {
-    "pomaranczowy": "pomaranczowy",
-    "pomaranczowe": "pomaranczowy",
-    "pomaranczowa": "pomaranczowy",
-    "brazowy": "brazowy",
-    "brazowe": "brazowy",
-    "brazowa": "brazowy",
-    "zolty": "zolty",
-    "zolte": "zolty",
-    "zolta": "zolty",
-    "czarny": "czarny",
-    "czarne": "czarny",
-    "czarna": "czarny",
-    "czerwony": "czerwony",
-    "czerwone": "czerwony",
-    "czerwona": "czerwony",
-    "niebieski": "niebieski",
-    "niebieskie": "niebieski",
-    "niebieska": "niebieski",
-    "zielony": "zielony",
-    "zielone": "zielony",
-    "zielona": "zielony",
-    "rozowy": "rozowy",
-    "rozowe": "rozowy",
-    "rozowa": "rozowy",
-    "fioletowy": "fioletowy",
-    "fioletowe": "fioletowy",
-    "fioletowa": "fioletowy",
-    "srebrny": "srebrny",
-    "srebrne": "srebrny",
-    "srebrna": "srebrny",
-    "granatowy": "granatowy",
-    "granatowe": "granatowy",
-    "granatowa": "granatowy",
-    "szary": "szary",
-    "szare": "szary",
-    "szara": "szary",
-    "turkusowy": "turkusowy",
-    "turkusowe": "turkusowy",
-    "turkusowa": "turkusowy",
-    "bialy": "bialy",
-    "biale": "bialy",
-    "biala": "bialy",
-    "blekitny": "blekitny",
-    "blekitne": "blekitny",
-    "blekitna": "blekitny",
-    "limonkowy": "limonkowy",
-    "limonkowe": "limonkowy",
-    "limonkowa": "limonkowy",
-    "liliowy": "liliowy",
-    "liliowe": "liliowy",
-    "liliowa": "liliowy",
-    "bananowy": "bananowy",
-    "bananowe": "bananowy",
-    "bananowa": "bananowy",
-    "fiolet": "fioletowy",
-    "zielen": "zielony",
-    "stalowa zielen": "zielony",
-    "stalowy rozowy": "rozowy",
-}
-
-
-def _normalize_color_key(color: str) -> str:
-    if not color:
-        return ""
-    stripped = _strip_diacritics_ord(color).lower().strip()
-    return _COLOR_CANONICAL_MAP.get(stripped, stripped)
-
-
-def _extract_series_from_name(product_name: str) -> str:
-    if not product_name:
-        return ""
-    match = re.search(r"Truelove\s+(.+)", product_name, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    normalized = _strip_diacritics_ord(product_name).lower()
-    if "amortyzator" in normalized and "smyczy" in normalized:
-        return "Premium"
-    return ""
-
-
-def _normalized_name_keys(name: str) -> set[str]:
-    keys: set[str] = set()
-    if not name:
-        return keys
-    for variant in (name, resolve_product_alias(name)):
-        normalized = _strip_diacritics_ord(variant).lower().strip()
-        if normalized:
-            keys.add(normalized)
-    return keys
-
-
-def _product_name_keys(product: Product) -> set[str]:
-    keys: set[str] = set()
-    for raw_name in (product.name or "", product._name or ""):
-        keys.update(_normalized_name_keys(raw_name))
-    return keys
-
-
-def _color_matches(db_color: str, color_norm: str) -> bool:
-    if not color_norm:
-        return True
-    if not db_color:
-        return False
-    return _normalize_color_key(db_color) == color_norm
-
-
-# Prefiks nazwy z ``parse_product_info`` -> kategoria produktu w magazynie.
-_NAME_CATEGORIES = (
-    "amortyzator",
-    "kamizelka",
-    "kapok",
-    "linka",
-    "obroza",
-    "pas samochodowy",
-    "pas trekkingowy",
-    "saszetki",
-    "smycz",
-    "szelki",
-)
-
-
-def _category_conflict(name: str, product: Product) -> bool:
-    """True, gdy nazwa i produkt maja rozne, znane kategorie.
-
-    Bez tego sama seria ("Premium", "Active") laczyla pas samochodowy z
-    amortyzatorem, a obroze z szelkami.
-    """
-    wanted = _strip_diacritics_ord(name).lower()
-    wanted_category = next((c for c in _NAME_CATEGORIES if wanted.startswith(c)), "")
-    category = _strip_diacritics_ord(product.category or "").lower()
-    if not wanted_category or category not in _NAME_CATEGORIES:
-        return False
-    # Linki treningowe sa w ofertach nazywane smyczami.
-    if wanted_category == "smycz" and category == "linka":
-        return False
-    return wanted_category != category
-
-
-def match_product_to_warehouse(db, name: str, color: str, size: str) -> Optional[ProductSize]:
-    """Odczytaj rozmiar z nazwy produktu.
-
-    Wynik jest podpowiedzią (powiązanie oferty do potwierdzenia). Stan schodzi
-    tylko z dopasowania z ``domain.offer_mapping.resolve_item``.
-    """
-    color_norm = _normalize_color_key(color)
-    canonical_size = normalize_size_token(size) or size
-    size_upper = canonical_size.upper() if canonical_size else size
-    parsed_name_keys = _normalized_name_keys(name)
-
-    def valid_mode(product_size: ProductSize) -> bool:
-        # A legacy phantom "Uniwersalny" row must never capture an item of a
-        # product that is explicitly configured as sized.
-        if _category_conflict(name, product_size.product):
-            return False
-        return not (
-            size_upper == "UNIWERSALNY"
-            and getattr(product_size.product, "sizing_mode", None) == "sized"
-        )
-
-    def pick(matches: list[ProductSize]) -> Optional[ProductSize]:
-        # Bez koloru pierwszy z brzegu to zgadywanie: bierz tylko jednoznaczny.
-        if matches and (color_norm or len(matches) == 1):
-            return matches[0]
-        return None
-
-    if name and size:
-        exact_candidates = (
-            db.query(ProductSize)
-            .join(Product)
-            .filter(func.upper(ProductSize.size) == size_upper)
-            .all()
-        )
-        exact = pick([
-            ps
-            for ps in exact_candidates
-            if valid_mode(ps)
-            and parsed_name_keys & _product_name_keys(ps.product)
-            and _color_matches(ps.product.color or "", color_norm)
-        ])
-        if exact:
-            return exact
-
-    series = _extract_series_from_name(name)
-    series_norm = _strip_diacritics_ord(series).lower() if series else ""
-    candidates = (
-        db.query(ProductSize)
-        .join(Product)
-        .filter(func.upper(ProductSize.size) == size_upper)
-        .all()
-    )
-
-    if series_norm:
-        def by_series(accept: Callable[[str], bool]) -> Optional[ProductSize]:
-            return pick([
-                ps
-                for ps in candidates
-                if valid_mode(ps)
-                and accept(_strip_diacritics_ord(ps.product.series or "").lower())
-                and _color_matches(ps.product.color or "", color_norm)
-            ])
-
-        found = by_series(lambda db_series: series_norm == db_series) or by_series(
-            lambda db_series: bool(db_series)
-            and (db_series in series_norm or series_norm in db_series)
-        )
-        if found:
-            return found
-
-        if not color_norm:
-            series_matches = []
-            for product_size in candidates:
-                product = product_size.product
-                if not valid_mode(product_size):
-                    continue
-                db_series = _strip_diacritics_ord(product.series or "").lower()
-                if db_series and (
-                    series_norm == db_series
-                    or db_series in series_norm
-                    or series_norm in db_series
-                ):
-                    if parsed_name_keys & _product_name_keys(product):
-                        series_matches.append(product_size)
-            if len(series_matches) == 1:
-                return series_matches[0]
-
-    # Smycz bez serii w tytule: dopasuj po kolorze gdy jest jednoznacznie.
-    if parsed_name_keys & _normalized_name_keys("Smycz dla psa Truelove") and color_norm:
-        smycz_matches = [
-            ps
-            for ps in candidates
-            if valid_mode(ps)
-            if _color_matches(ps.product.color or "", color_norm)
-            and (ps.product.category or "").lower() == "smycz"
-        ]
-        if len(smycz_matches) == 1:
-            return smycz_matches[0]
-
-    # Linka treningowa nie ma serii, a marka w magazynie bywa inna niz w ofercie.
-    if name.startswith("Linka dla psa") and color_norm:
-        lines = [
-            ps
-            for ps in candidates
-            if (ps.product.category or "").lower() == "linka"
-            and _color_matches(ps.product.color or "", color_norm)
-        ]
-        if len(lines) == 1:
-            return lines[0]
-
-    # Saszetki Standard w magazynie tylko w rozmiarze M.
-    if (
-        size_upper == "UNIWERSALNY"
-        and parsed_name_keys & _normalized_name_keys("Saszetki dla psa Truelove Standard")
-    ):
-        retry = (
-            db.query(ProductSize)
-            .join(Product)
-            .filter(func.upper(ProductSize.size) == "M")
-            .all()
-        )
-        for product_size in retry:
-            product = product_size.product
-            if not parsed_name_keys & _product_name_keys(product):
-                continue
-            if _color_matches(product.color or "", color_norm):
-                return product_size
-
-    # Smycz Active Pro+ bez rozmiaru w tytule.
-    if parsed_name_keys & _normalized_name_keys("Smycz dla psa Truelove Active Pro+") and color_norm:
-        pro_candidates = (
-            db.query(ProductSize)
-            .join(Product)
-            .filter(Product.series == "Active Pro+")
-            .all()
-        )
-        pro_matches = [
-            ps
-            for ps in pro_candidates
-            if _color_matches(ps.product.color or "", color_norm)
-        ]
-        if len(pro_matches) == 1:
-            return pro_matches[0]
-        for preferred_size in ("L", "M", "S"):
-            sized = [ps for ps in pro_matches if ps.size.upper() == preferred_size]
-            if len(sized) == 1:
-                return sized[0]
-
-    return None
 
 
 def _merge_products(products_list: list[dict]) -> list[dict]:
@@ -382,199 +79,158 @@ def _alert_unresolved(order_id: str, items: list[str]) -> None:
         logger.exception("Nie wyslano alertu o niepewnej pozycji zamowienia %s", order_id)
 
 
+_COPIED_FIELDS = (
+    "external_order_id", "shop_order_id", "email", "phone", "user_login", "platform",
+    "order_source_id", "order_status_id", "date_add", "date_confirmed", "date_in_status",
+    "delivery_method_id", "delivery_price", "delivery_fullname", "delivery_company",
+    "delivery_address", "delivery_city", "delivery_postcode", "delivery_country",
+    "delivery_country_code", "delivery_point_id", "delivery_point_name",
+    "delivery_point_address", "delivery_point_postcode", "delivery_point_city",
+    "invoice_fullname", "invoice_company", "invoice_nip", "invoice_address", "invoice_city",
+    "invoice_postcode", "invoice_country", "payment_method", "payment_done", "user_comments",
+    "admin_comments", "delivery_package_module",
+)
+# Puste w danych z platformy nie kasuje tego, co juz wiemy o przesylce.
+_KEPT_FIELDS = ("courier_code", "delivery_package_nr")
+
+
+def _find_or_create_order(db, order_data: dict) -> tuple[Order, bool]:
+    order_id = str(order_data.get("order_id"))
+    external_id = order_data.get("external_order_id")
+    order = db.query(Order).filter(Order.order_id == order_id).first()
+    if not order and external_id:
+        order = db.query(Order).filter(Order.external_order_id == external_id).first()
+    if order:
+        return order, False
+    order = Order(order_id=order_id, customer_token=secrets.token_urlsafe(32))
+    db.add(order)
+    return order, True
+
+
+def _copy_order_fields(order: Order, order_data: dict) -> None:
+    for field in _COPIED_FIELDS:
+        setattr(order, field, order_data.get(field))
+    for field in _KEPT_FIELDS:
+        if order_data.get(field):
+            setattr(order, field, order_data[field])
+    order.customer_name = order_data.get("customer") or order_data.get("delivery_fullname")
+    order.delivery_method = order_data.get("shipping") or order_data.get("delivery_method")
+    order.confirmed = order_data.get("confirmed", False)
+    order.want_invoice = order_data.get("want_invoice") == "1"
+    order.currency = order_data.get("currency", "PLN")
+    order.payment_method_cod = order_data.get("payment_method_cod") in ("1", True, 1)
+    products = order_data.get("products", [])
+    order.products_json = json.dumps(products) if products else None
+
+
+def _set_cod_amount(order: Order, products: list[dict]) -> None:
+    """Przy pobraniu kwota wplaty to wartosc paczki, bo nikt jeszcze nie zaplacil."""
+    if not order.payment_method_cod or float(order.payment_done or 0) != 0:
+        return
+    order.payment_done = float(order.delivery_price or 0) + sum(
+        float(product.get("price_brutto", 0)) * int(product.get("quantity", 1))
+        for product in products
+    )
+    logger.info("Zamowienie COD %s: payment_done=%.2f", order.order_id, order.payment_done)
+
+
+def _replace_order_products(db, order_id: str, products: list[dict]) -> list[str]:
+    """Zapisz pozycje od nowa. Zwraca opisy tych bez produktu w magazynie."""
+    unresolved: list[str] = []
+    settled = _settled_matches(db, order_id)
+    db.query(OrderProduct).filter(OrderProduct.order_id == order_id).delete(
+        synchronize_session=False
+    )
+    for product in products:
+        previous = settled.get(_item_key(product.get("auction_id"), product.get("name")))
+        if previous is not None:
+            product_size_id, match_source = previous
+        else:
+            if product.get("auction_id"):
+                ensure_offer_known(
+                    db,
+                    product.get("auction_id"),
+                    product.get("name") or "",
+                    product.get("price_brutto"),
+                )
+            match = resolve_item(db, product)
+            product_size_id = match.product_size.id if match.product_size else None
+            match_source = match.source
+            if match.product_size is None:
+                logger.warning("NOT MATCHED: %s -> %s", product.get("name"), match.reason)
+                unresolved.append(f"{product.get('name') or '-'}: {match.reason}")
+        db.add(
+            OrderProduct(
+                order_id=order_id,
+                order_product_id=product.get("order_product_id"),
+                product_id=product.get("product_id"),
+                variant_id=product.get("variant_id"),
+                sku=product.get("sku"),
+                ean=(product.get("ean") or "").strip() or None,
+                name=product.get("name"),
+                quantity=product.get("quantity", 1),
+                price_brutto=product.get("price_brutto"),
+                auction_id=product.get("auction_id"),
+                attributes=product.get("attributes"),
+                location=product.get("location"),
+                product_size_id=product_size_id,
+                match_source=match_source,
+            )
+        )
+    return unresolved
+
+
+def _refresh_profit(db, order: Order) -> None:
+    try:
+        from ..domain.financial import FinancialCalculator
+        from ..settings_store import settings_store
+
+        FinancialCalculator(db, settings_store).refresh_order_profit_cache(
+            order, trace_label="sync-order"
+        )
+    except Exception as exc:
+        logger.warning("Blad odswiezenia zysku zamowienia %s: %s", order.order_id, exc)
+
+
+def _initial_status(order_data: dict) -> str:
+    if order_data.get("platform") == "allegro" or not {
+        "_allegro_status", "_allegro_fulfillment_status"
+    }.isdisjoint(order_data):
+        from ..allegro_api.orders import get_allegro_internal_status
+
+        return get_allegro_internal_status(order_data)
+    return "pobrano"
+
+
 def sync_order_from_data(
     db,
     order_data: dict,
     *,
     add_status: Callable[..., Optional[OrderStatusLog]] = add_order_status,
 ) -> Order:
-    """Utwórz lub zaktualizuj zamówienie na podstawie danych z integracji."""
-    order_id = str(order_data.get("order_id"))
-    external_order_id = order_data.get("external_order_id")
+    """Utworz lub zaktualizuj zamowienie na podstawie danych z integracji."""
+    order, is_new = _find_or_create_order(db, order_data)
+    _copy_order_fields(order, order_data)
+    products = _merge_products(order_data.get("products", []))
+    _set_cod_amount(order, products)
 
-    order = db.query(Order).filter(Order.order_id == order_id).first()
-    is_new_order = False
-
-    if not order:
-        if external_order_id:
-            existing = (
-                db.query(Order)
-                .filter(Order.external_order_id == external_order_id)
-                .first()
-            )
-            if existing:
-                order = existing
-                is_new_order = False
-
-        if not order:
-            order = Order(order_id=order_id)
-            order.customer_token = secrets.token_urlsafe(32)
-            db.add(order)
-            is_new_order = True
-
-    order_id = order.order_id
-
-    order.external_order_id = order_data.get("external_order_id")
-    order.shop_order_id = order_data.get("shop_order_id")
-    order.customer_name = order_data.get("customer") or order_data.get("delivery_fullname")
-    order.email = order_data.get("email")
-    order.phone = order_data.get("phone")
-    order.user_login = order_data.get("user_login")
-    order.platform = order_data.get("platform")
-    order.order_source_id = order_data.get("order_source_id")
-    order.order_status_id = order_data.get("order_status_id")
-    order.confirmed = order_data.get("confirmed", False)
-    order.date_add = order_data.get("date_add")
-    order.date_confirmed = order_data.get("date_confirmed")
-    order.date_in_status = order_data.get("date_in_status")
-    order.delivery_method = order_data.get("shipping") or order_data.get("delivery_method")
-    order.delivery_method_id = order_data.get("delivery_method_id")
-    order.delivery_price = order_data.get("delivery_price")
-    order.delivery_fullname = order_data.get("delivery_fullname")
-    order.delivery_company = order_data.get("delivery_company")
-    order.delivery_address = order_data.get("delivery_address")
-    order.delivery_city = order_data.get("delivery_city")
-    order.delivery_postcode = order_data.get("delivery_postcode")
-    order.delivery_country = order_data.get("delivery_country")
-    order.delivery_country_code = order_data.get("delivery_country_code")
-    order.delivery_point_id = order_data.get("delivery_point_id")
-    order.delivery_point_name = order_data.get("delivery_point_name")
-    order.delivery_point_address = order_data.get("delivery_point_address")
-    order.delivery_point_postcode = order_data.get("delivery_point_postcode")
-    order.delivery_point_city = order_data.get("delivery_point_city")
-    order.invoice_fullname = order_data.get("invoice_fullname")
-    order.invoice_company = order_data.get("invoice_company")
-    order.invoice_nip = order_data.get("invoice_nip")
-    order.invoice_address = order_data.get("invoice_address")
-    order.invoice_city = order_data.get("invoice_city")
-    order.invoice_postcode = order_data.get("invoice_postcode")
-    order.invoice_country = order_data.get("invoice_country")
-    order.want_invoice = order_data.get("want_invoice") == "1"
-    order.currency = order_data.get("currency", "PLN")
-    order.payment_method = order_data.get("payment_method")
-    cod_value = order_data.get("payment_method_cod")
-    order.payment_method_cod = cod_value in ("1", True, 1)
-    order.payment_done = order_data.get("payment_done")
-    order.user_comments = order_data.get("user_comments")
-    order.admin_comments = order_data.get("admin_comments")
-
-    incoming_courier_code = order_data.get("courier_code")
-    if incoming_courier_code:
-        order.courier_code = incoming_courier_code
-    order.delivery_package_module = order_data.get("delivery_package_module")
-    incoming_delivery_package_nr = order_data.get("delivery_package_nr")
-    if incoming_delivery_package_nr:
-        order.delivery_package_nr = incoming_delivery_package_nr
-
-    raw_products_list = order_data.get("products", [])
-    order.products_json = json.dumps(raw_products_list) if raw_products_list else None
-    products_list = _merge_products(raw_products_list)
-
-    if order.payment_method_cod and float(order.payment_done or 0) == 0:
-        total_products = sum(
-            float(product.get("price_brutto", 0)) * int(product.get("quantity", 1))
-            for product in products_list
-        )
-        delivery = float(order.delivery_price or 0)
-        order.payment_done = total_products + delivery
-        logger.info(
-            "Zamowienie COD %s - ustawiam payment_done=%.2f "
-            "(produkty=%.2f + dostawa=%.2f)",
-            order_id,
-            order.payment_done,
-            total_products,
-            delivery,
-        )
-
-    bind = db.get_bind()
-    if bind is not None and bind.dialect.name == "postgresql":
-        db.flush()
-        db.query(Order).filter(Order.order_id == order_id).with_for_update().first()
+    db.flush()
+    db.query(Order.order_id).filter(Order.order_id == order.order_id).with_for_update().first()
 
     unresolved: list[str] = []
     if order.items_locally_edited:
-        logger.info(
-            "Pomijam nadpisanie OrderProduct dla %s (items_locally_edited=True)",
-            order_id,
-        )
+        logger.info("Pozycje %s zmieniono recznie, zostaja bez zmian", order.order_id)
     else:
-        settled = _settled_matches(db, order_id)
-        db.query(OrderProduct).filter(OrderProduct.order_id == order_id).delete(
-            synchronize_session=False
-        )
-
-        for product in products_list:
-            ean = product.get("ean", "").strip() or None
-            previous = settled.get(_item_key(product.get("auction_id"), product.get("name")))
-            if previous is not None:
-                product_size_id, match_source = previous
-            else:
-                if product.get("auction_id"):
-                    ensure_offer_known(
-                        db,
-                        product.get("auction_id"),
-                        product.get("name") or "",
-                        product.get("price_brutto"),
-                    )
-                match = resolve_item(db, product)
-                product_size_id = match.product_size.id if match.product_size else None
-                match_source = match.source
-                if match.product_size is None:
-                    logger.warning("NOT MATCHED: %s -> %s", product.get("name"), match.reason)
-                    unresolved.append(f"{product.get('name') or '-'}: {match.reason}")
-
-            db.add(
-                OrderProduct(
-                    order_id=order_id,
-                    order_product_id=product.get("order_product_id"),
-                    product_id=product.get("product_id"),
-                    variant_id=product.get("variant_id"),
-                    sku=product.get("sku"),
-                    ean=ean,
-                    name=product.get("name"),
-                    quantity=product.get("quantity", 1),
-                    price_brutto=product.get("price_brutto"),
-                    auction_id=product.get("auction_id"),
-                    attributes=product.get("attributes"),
-                    location=product.get("location"),
-                    product_size_id=product_size_id,
-                    match_source=match_source,
-                )
-            )
-
+        unresolved = _replace_order_products(db, order.order_id, products)
     db.flush()
+    _refresh_profit(db, order)
 
-    try:
-        from ..domain.financial import FinancialCalculator
-        from ..settings_store import settings_store
-
-        FinancialCalculator(db, settings_store).refresh_order_profit_cache(
-            order,
-            trace_label="sync-order",
-        )
-    except Exception as exc:
-        logger.warning(
-            "Blad odswiezenia cache realnego zysku dla %s: %s",
-            order_id,
-            exc,
-        )
-
-    initial_status = "pobrano"
-    if (
-        order_data.get("platform") == "allegro"
-        or "_allegro_status" in order_data
-        or "_allegro_fulfillment_status" in order_data
-    ):
-        from ..allegro_api.orders import get_allegro_internal_status
-
-        initial_status = get_allegro_internal_status(order_data)
-
-    if is_new_order:
-        add_status(db, order_id, initial_status, notes="Nowe zamowienie")
-        if unresolved and initial_status != "anulowano":
-            _alert_unresolved(order_id, unresolved)
-
+    if is_new:
+        status = _initial_status(order_data)
+        add_status(db, order.order_id, status, notes="Nowe zamowienie")
+        if unresolved and status != "anulowano":
+            _alert_unresolved(order.order_id, unresolved)
     return order
 
 
-__all__ = ["match_product_to_warehouse", "sync_order_from_data"]
+__all__ = ["sync_order_from_data"]

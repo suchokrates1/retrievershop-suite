@@ -12,8 +12,8 @@ import logging
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_statuses_map
 from ..db import get_session
 from ..domain.inventory import FULFILLMENT_STATUSES
 from ..domain.product_codes import find_size_by_code
@@ -34,7 +34,7 @@ def correct_print_stock_deductions() -> List[dict]:
             row[0]
             for row in db.query(Sale.order_id).filter(Sale.order_id.isnot(None)).distinct()
         ]
-        latest = _latest_statuses(db, order_ids)
+        latest = latest_statuses_map(db, order_ids)
         blocked = _orders_with_return(db, order_ids)
         for order_id in order_ids:
             status = latest.get(order_id)
@@ -57,22 +57,6 @@ def _orders_with_return(db, order_ids: List[str]) -> set:
         .all()
     )
     return {row[0] for row in rows}
-
-
-def _latest_statuses(db, order_ids: List[str]) -> Dict[str, str]:
-    if not order_ids:
-        return {}
-    logs = (
-        db.query(OrderStatusLog)
-        .filter(OrderStatusLog.order_id.in_(order_ids))
-        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-        .all()
-    )
-    found: Dict[str, str] = {}
-    for log in logs:
-        if log.order_id not in found:
-            found[log.order_id] = log.status
-    return found
 
 
 def _correct_order(db, order_id: str, status: Optional[str]) -> List[dict]:

@@ -3,6 +3,8 @@ import importlib
 import pytest
 
 import magazyn.services.print_agent_runtime as print_agent_runtime
+from magazyn.services import label_agent_integrations as integrations
+from magazyn.services.label_agent_loop import agent_loop
 
 
 @pytest.fixture(autouse=True)
@@ -18,14 +20,12 @@ def test_agent_loop_stores_courier_code(app, monkeypatch):
     mod = importlib.reload(print_agent_runtime)
     agent = mod.agent
 
-    monkeypatch.setattr(agent, "_send_periodic_reports", lambda: None)
-    monkeypatch.setattr(agent, "clean_old_printed_orders", lambda: None)
+    monkeypatch.setattr(agent.storage, "clean_old_printed_orders", lambda days: None)
     monkeypatch.setattr(agent, "is_quiet_time", lambda: False)
-    monkeypatch.setattr(agent, "consume_order_stock", lambda p, order_id=None: None)
     monkeypatch.setattr(
-        agent,
+        integrations,
         "print_label",
-        lambda d, e, o: None,
+        lambda a, d, e, o: None,
     )
 
     captured = {}
@@ -36,14 +36,14 @@ def test_agent_loop_stores_courier_code(app, monkeypatch):
         lambda oid, data, labels: (captured.setdefault("marked", data), enqueue(oid, data, labels)),
     )
     monkeypatch.setattr(
-        agent,
+        agent.notifier,
         "send_messenger_message",
         lambda data, print_success=True: captured.setdefault("mess", data),
     )
 
-    monkeypatch.setattr(agent, "get_orders", lambda: [{"order_id": "allegro_1", "products": [{"name": "Prod", "quantity": 1}], "payment_done": 100.0}])
-    monkeypatch.setattr(agent, "get_order_packages", lambda oid: [{"shipment_id": "s1", "carrier_id": "DHL", "waybill": "WB123"}])
-    monkeypatch.setattr(agent, "get_label", lambda code, pid: ("data", "pdf"))
+    monkeypatch.setattr(integrations, "get_orders", lambda a: [{"order_id": "allegro_1", "products": [{"name": "Prod", "quantity": 1}], "payment_done": 100.0}])
+    monkeypatch.setattr(integrations, "get_order_packages", lambda a, oid: [{"shipment_id": "s1", "carrier_id": "DHL", "waybill": "WB123"}])
+    monkeypatch.setattr(integrations, "get_label", lambda a, code, pid: ("data", "pdf"))
 
     class Stopper:
         def __init__(self):
@@ -57,7 +57,7 @@ def test_agent_loop_stores_courier_code(app, monkeypatch):
     agent._stop_event = Stopper()
     agent.config = agent.config.with_updates(poll_interval=0)
 
-    agent._agent_loop()
+    agent_loop(agent)
 
     assert agent.last_order_data.get("courier_code") == "DHL"
     assert captured["mess"].get("courier_code") == "DHL"
@@ -68,11 +68,9 @@ def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(app, monkeypatch):
     mod = importlib.reload(print_agent_runtime)
     agent = mod.agent
 
-    monkeypatch.setattr(agent, "_send_periodic_reports", lambda: None)
-    monkeypatch.setattr(agent, "clean_old_printed_orders", lambda: None)
+    monkeypatch.setattr(agent.storage, "clean_old_printed_orders", lambda days: None)
     monkeypatch.setattr(agent, "is_quiet_time", lambda: False)
-    monkeypatch.setattr(agent, "consume_order_stock", lambda p, order_id=None: None)
-    monkeypatch.setattr(agent, "print_label", lambda d, e, o: None)
+    monkeypatch.setattr(integrations, "print_label", lambda a, d, e, o: None)
 
     captured = {}
     enqueue = agent.storage.enqueue_order
@@ -81,12 +79,12 @@ def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(app, monkeypatch):
         "enqueue_order",
         lambda oid, data, labels: (captured.setdefault("marked", data), enqueue(oid, data, labels)),
     )
-    monkeypatch.setattr(agent, "send_messenger_message", lambda data, print_success=True: captured.setdefault("mess", data))
+    monkeypatch.setattr(agent.notifier, "send_messenger_message", lambda data, print_success=True: captured.setdefault("mess", data))
 
     monkeypatch.setattr(
-        agent,
+        integrations,
         "get_orders",
-        lambda: [
+        lambda a: [
             {
                 "order_id": "allegro_2",
                 "products": [{"name": "Prod", "quantity": 1}],
@@ -96,8 +94,8 @@ def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(app, monkeypatch):
             }
         ],
     )
-    monkeypatch.setattr(agent, "get_order_packages", lambda oid: [{"shipment_id": "s1", "carrier_id": "DHL", "waybill": "WB124"}])
-    monkeypatch.setattr(agent, "get_label", lambda code, pid: ("data", "pdf"))
+    monkeypatch.setattr(integrations, "get_order_packages", lambda a, oid: [{"shipment_id": "s1", "carrier_id": "DHL", "waybill": "WB124"}])
+    monkeypatch.setattr(integrations, "get_label", lambda a, code, pid: ("data", "pdf"))
 
     class Stopper:
         def __init__(self):
@@ -112,7 +110,7 @@ def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(app, monkeypatch):
     agent._stop_event = Stopper()
     agent.config = agent.config.with_updates(poll_interval=0)
 
-    agent._agent_loop()
+    agent_loop(agent)
 
     assert agent.last_order_data.get("payment_method") == "Pobranie przy odbiorze"
     assert captured["mess"].get("courier_code") == "DHL"
@@ -144,7 +142,7 @@ def test_get_orders_includes_blad_druku_under_3_retries(app):
 
         mod = importlib.reload(print_agent_runtime)
         agent = mod.agent
-        orders = agent.get_orders()
+        orders = integrations.get_orders(agent)
         order_ids = [o["order_id"] for o in orders]
         assert oid in order_ids
 
@@ -152,6 +150,6 @@ def test_get_orders_includes_blad_druku_under_3_retries(app):
         for _ in range(3):
             set_print_error_status(oid, "test", agent.logger)
 
-        orders = agent.get_orders()
+        orders = integrations.get_orders(agent)
         order_ids = [o["order_id"] for o in orders]
         assert oid not in order_ids

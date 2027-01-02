@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from .db import get_session
 from .domain.carriers import CARRIER_ALLEGRO, carrier_from_name
-from .domain.order_status_query import latest_status_log_ids
+from .domain.order_status_query import latest_status, latest_status_log_ids
 from .models.orders import Order, OrderStatusLog
 from .services.return_core import create_return_from_order
 from .settings_store import settings_store
@@ -265,11 +265,7 @@ def sync_parcel_statuses() -> Dict[str, int]:
 
                             if new_status:
                                 # Pobierz obecny status zamówienia
-                                current_log = db.query(OrderStatusLog).filter(
-                                    OrderStatusLog.order_id == order.order_id
-                                ).order_by(OrderStatusLog.timestamp.desc(), OrderStatusLog.id.desc()).first()
-
-                                current_status = current_log.status if current_log else None
+                                current_status = latest_status(db, order.order_id)
 
                                 # Aktualizuj tylko jeśli status się zmienił
                                 if current_status != new_status:

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
 import re
 
@@ -12,40 +10,11 @@ from flask import Blueprint, Response, jsonify, request
 from ...csrf_extension import csrf
 from ...db import get_session
 from ...models.orders import Order
-from ...settings_store import settings_store
+from .auth import shop_request_authorized
 
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("shop_invoice_api", __name__)
-
-
-def _shop_secret() -> str:
-    return (
-        settings_store.get("NEWSLETTER_MAIL_SECRET")
-        or settings_store.get("WOO_WEBHOOK_SECRET")
-        or settings_store.get("WOO_RETURN_WEBHOOK_SECRET")
-        or ""
-    )
-
-
-def _authorized(body: bytes) -> bool:
-    secret = _shop_secret()
-    if not secret:
-        return False
-    bearer = request.headers.get("Authorization", "")
-    if bearer.startswith("Bearer ") and hmac.compare_digest(bearer[7:].strip(), secret):
-        return True
-    signature = (
-        request.headers.get("X-RS-Invoice-Signature", "")
-        or request.headers.get("X-RS-Mail-Signature", "")
-    )
-    if not signature:
-        return False
-    digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    sig = signature.strip()
-    if sig.startswith("sha256="):
-        sig = sig[7:]
-    return hmac.compare_digest(digest, sig)
 
 
 def _find_woo_order(db, woo_id: int) -> Order | None:
@@ -77,7 +46,7 @@ def _safe_filename(number: str | None) -> str:
 def invoice_status(woo_id: int):
     if request.method == "OPTIONS":
         return ("", 204)
-    if not _authorized(request.get_data() or b""):
+    if not shop_request_authorized():
         return jsonify({"error": "unauthorized"}), 401
 
     with get_session() as db:
@@ -98,7 +67,7 @@ def invoice_status(woo_id: int):
 def invoice_pdf(woo_id: int):
     if request.method == "OPTIONS":
         return ("", 204)
-    if not _authorized(request.get_data() or b""):
+    if not shop_request_authorized():
         return jsonify({"error": "unauthorized"}), 401
 
     with get_session() as db:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..db import get_session
+from . import label_agent_integrations as integrations
 from .order_status import add_order_status
 from .print_agent_errors import PrintOutcomeUnknown
 
@@ -24,7 +25,7 @@ def reprint_order_labels(order_id: str, label_agent: Any | None = None) -> Label
         from .print_agent_runtime import agent as label_agent
 
     queued = [
-        item for item in label_agent.load_queue() if str(item.get("order_id")) == str(order_id)
+        item for item in label_agent.storage.load_queue() if str(item.get("order_id")) == str(order_id)
     ]
     if queued:
         if not label_agent.storage.claim_queued_print(order_id):
@@ -35,7 +36,7 @@ def reprint_order_labels(order_id: str, label_agent: Any | None = None) -> Label
         if not labels:
             return LabelActionResult("Nie znaleziono etykiety do wydruku", "warning")
         for label_data, extension in labels:
-            label_agent.print_label(label_data, extension, order_id)
+            integrations.print_label(label_agent, label_data, extension, order_id)
 
     with get_session() as db:
         add_order_status(db, order_id, "wydrukowano", notes="Reprint etykiety")
@@ -46,7 +47,7 @@ def _print_queued(order_id: str, queued: list[dict], label_agent: Any) -> None:
     storage = label_agent.storage
     try:
         for item in queued:
-            label_agent.print_label(item["label_data"], item.get("ext") or "pdf", order_id)
+            integrations.print_label(label_agent, item["label_data"], item.get("ext") or "pdf", order_id)
     except PrintOutcomeUnknown:
         storage.remove_from_queue(order_id)
         raise
@@ -58,7 +59,7 @@ def _print_queued(order_id: str, queued: list[dict], label_agent: Any) -> None:
 
 def fetch_order_labels(order_id: str, label_agent: Any) -> Iterator[tuple[str, str]]:
     """Etykiety istniejacych przesylek zamowienia jako (base64, rozszerzenie)."""
-    for package in label_agent.get_order_packages(order_id):
+    for package in integrations.get_order_packages(label_agent, order_id):
         # InPost (sklep) oddaje gotowa etykiete razem z przesylka
         if package.get("label_pdf_b64"):
             yield package["label_pdf_b64"], package.get("label_ext") or "pdf"
@@ -67,7 +68,7 @@ def fetch_order_labels(order_id: str, label_agent: Any) -> Iterator[tuple[str, s
         if not package_id:
             continue
         courier_code = package.get("courier_code") or package.get("carrier_id") or ""
-        label_data, extension = label_agent.get_label(courier_code, package_id)
+        label_data, extension = integrations.get_label(label_agent, courier_code, package_id)
         if label_data:
             yield label_data, extension
 

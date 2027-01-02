@@ -15,6 +15,7 @@ import requests
 from magazyn.db import get_session
 from magazyn.inpost_api.shipx import InpostShipxClient, InpostShipxError
 from magazyn.models.orders import Order, OrderStatusLog
+from magazyn.services import label_agent_loop
 from magazyn.services.label_agent_loop import run_print_iteration
 from magazyn.services.print_agent_errors import ApiError
 from magazyn.services.print_agent_orders import collect_printable_orders
@@ -64,7 +65,7 @@ def test_reczny_powrot_do_pobrano_daje_nowe_proby(app):
     assert _printable(now + timedelta(days=1)) == ["allegro_reset"]
 
 
-def test_wyjatek_jednego_zamowienia_nie_blokuje_nastepnego():
+def test_wyjatek_jednego_zamowienia_nie_blokuje_nastepnego(monkeypatch):
     processed = []
     processor = Mock()
 
@@ -75,15 +76,17 @@ def test_wyjatek_jednego_zamowienia_nie_blokuje_nastepnego():
 
     processor.process.side_effect = process
     agent = MagicMock()
-    agent.load_printed_orders.return_value = []
+    agent.storage.load_printed_orders.return_value = []
     agent._retry.return_value = [{"order_id": "zle"}, {"order_id": "dobre"}]
-    agent._order_processor.return_value = processor
+    printing = Mock()
+    monkeypatch.setattr(label_agent_loop, "order_processor", lambda _agent: processor)
+    monkeypatch.setattr(label_agent_loop, "process_queue", printing)
 
     run_print_iteration(agent)
 
     assert processed == ["dobre"]
     assert processor.handle_unexpected_error.call_args.args[0] == "zle"
-    agent._process_queue.assert_called_once()
+    printing.assert_called_once()
 
 
 def _stored_shipment(details):
@@ -200,8 +203,7 @@ def _woo_agent(state):
     return SimpleNamespace(
         logger=MagicMock(),
         last_order_data={"order_id": "woo_1", "customer": "Jan Test", "delivery_point_id": "LEG01"},
-        _load_state_value=state.get,
-        _save_state_value=save,
+        storage=SimpleNamespace(load_state_value=state.get, save_state_value=save),
     )
 
 

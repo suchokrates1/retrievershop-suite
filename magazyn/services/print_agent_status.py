@@ -7,8 +7,8 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict
 
-from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_status_entry
 from ..db import get_session
 from ..models.orders import OrderStatusLog
 from .agent_state import read_state, write_state
@@ -36,14 +36,14 @@ def set_print_error_status(
         from .order_status import add_order_status
 
         with get_session() as db:
-            last_status = _latest_status(db, order_id)
+            last_status = latest_status_entry(db, order_id)
             if last_status is not None and last_status.status == "blad_druku":
                 if (last_status.notes or "") != notes:
                     last_status.notes = notes
             else:
                 add_order_status(db, order_id, "blad_druku", notes=notes)
                 db.flush()
-                last_status = _latest_status(db, order_id)
+                last_status = latest_status_entry(db, order_id)
             if last_status is not None and last_status.status == "blad_druku":
                 _count_attempt(db, last_status, now or datetime.now())
                 record_shipment_error(db, order_id, error_type, notes)
@@ -63,15 +63,6 @@ def print_attempt_allowed(
     """Czy agent moze ponowic druk zamowienia w statusie ``blad_druku``."""
     attempts = _attempts(db, error_status)
     return attempts["count"] < max_attempts and now.timestamp() >= attempts["next"]
-
-
-def _latest_status(db, order_id: str) -> OrderStatusLog | None:
-    return (
-        db.query(OrderStatusLog)
-        .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-        .first()
-    )
 
 
 def _attempts(db, error_status: OrderStatusLog) -> Dict[str, Any]:

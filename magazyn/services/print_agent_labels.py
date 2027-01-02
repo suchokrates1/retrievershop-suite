@@ -35,10 +35,6 @@ class PrintLabelService:
         cancel_shipment: Callable[[str], None],
         create_shipment: Callable[[str, str], List[Dict[str, Any]]],
         fetch_label: Callable[[str, str], Tuple[str, str]],
-        recreate_shipment_and_get_label: Callable[
-            [str, str, str, List[str], List[str]],
-            Tuple[str, str],
-        ],
         retry: Callable[..., Any],
         errors_total: Any,
         sleep: Callable[[float], None] = time.sleep,
@@ -48,7 +44,6 @@ class PrintLabelService:
         self.cancel_shipment = cancel_shipment
         self.create_shipment = create_shipment
         self.fetch_label = fetch_label
-        self.recreate_shipment_and_get_label_callback = recreate_shipment_and_get_label
         self.retry = retry
         self.errors_total = errors_total
         self.sleep = sleep
@@ -272,7 +267,7 @@ class PrintLabelService:
                 shipment_id,
                 order_id,
             )
-            label_data, extension = self.recreate_shipment_and_get_label_callback(
+            label_data, extension = self.recreate_shipment_and_get_label(
                 order_id,
                 shipment_id,
                 courier_code,

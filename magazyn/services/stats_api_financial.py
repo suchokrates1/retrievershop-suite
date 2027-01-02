@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from .stats_endpoint import cached_stats
 from ..allegro_api.billing import billing_period
 from .stats_orders import order_matches, returned_orders_count
@@ -301,13 +303,118 @@ def stats_allegro_costs(filters):
     }
 
 
+_ADS_FEES = {"NSP", "ADS", "FEA", "DPG", "PRO"}
+_PROMOTED_COMMISSIONS = {"BRG", "FSF"}
+_CAMPAIGN_BONUSES = {"CB2"}
+
+
+@dataclass
+class _AdsCost:
+    """Koszt reklam jednej oferty albo kampanii."""
+
+    name: str
+    ads_fee: Decimal = Decimal("0")
+    promoted_commission: Decimal = Decimal("0")
+    campaign_bonus: Decimal = Decimal("0")
+
+    def add(self, type_id: str, amount: Decimal) -> None:
+        if type_id in _ADS_FEES and amount < 0:
+            self.ads_fee -= amount
+        elif type_id in _PROMOTED_COMMISSIONS and amount < 0:
+            self.promoted_commission -= amount
+        elif type_id in _CAMPAIGN_BONUSES and amount > 0:
+            self.campaign_bonus += amount
+
+    @property
+    def net(self) -> Decimal:
+        return self.ads_fee + self.promoted_commission - self.campaign_bonus
+
+    def as_dict(self) -> dict:
+        return {
+            "ads_fee": float(self.ads_fee),
+            "promoted_commission": float(self.promoted_commission),
+            "campaign_bonus": float(self.campaign_bonus),
+            "net_ads_spend": float(self.net),
+        }
+
+
+def _entry_campaign(entry: dict) -> tuple[str, str]:
+    campaign = entry.get("campaign") or {}
+    campaign_id = campaign.get("id") or entry.get("campaignId") or entry.get("campaign_id") or ""
+    campaign_id = str(campaign_id).strip()
+    name = campaign.get("name") or entry.get("campaignName") or entry.get("campaign_name")
+    return campaign_id, str(name or campaign_id or "-")
+
+
+def _collect_ads_costs(entries) -> tuple[dict[str, _AdsCost], dict[str, _AdsCost], Decimal]:
+    """Koszty wedlug oferty, wedlug kampanii oraz oplaty reklamowe bez oferty."""
+    offers: dict[str, _AdsCost] = {}
+    campaigns: dict[str, _AdsCost] = {}
+    account = _AdsCost("")
+    for entry in entries:
+        type_id = (entry.get("type") or {}).get("id") or "UNKNOWN"
+        if type_id not in _ADS_FEES | _PROMOTED_COMMISSIONS | _CAMPAIGN_BONUSES:
+            continue
+        amount = Decimal(str((entry.get("value") or {}).get("amount") or 0))
+        offer = entry.get("offer") or {}
+        offer_id = str(offer.get("id") or "").strip()
+        campaign_id, campaign_name = _entry_campaign(entry)
+        if offer_id:
+            name = str(offer.get("name") or "-")
+            offers.setdefault(offer_id, _AdsCost(name)).add(type_id, amount)
+        else:
+            account.add(type_id, amount)
+        if campaign_id:
+            campaigns.setdefault(campaign_id, _AdsCost(campaign_name)).add(type_id, amount)
+    return offers, campaigns, account.ads_fee
+
+
+def _sales_by_offer(db, order_ids: list[str]) -> dict[str, tuple[int, int, Decimal]]:
+    """Zamowienia, sztuki i przychod wedlug oferty."""
+    if not order_ids:
+        return {}
+    rows = (
+        db.query(
+            OrderProduct.auction_id,
+            func.count(func.distinct(OrderProduct.order_id)),
+            func.sum(OrderProduct.quantity),
+            func.sum(OrderProduct.price_brutto * OrderProduct.quantity),
+        )
+        .filter(OrderProduct.order_id.in_(order_ids), OrderProduct.auction_id.isnot(None))
+        .group_by(OrderProduct.auction_id)
+    )
+    return {
+        str(offer_id): (int(orders or 0), int(items or 0), Decimal(str(revenue or 0)))
+        for offer_id, orders, items, revenue in rows
+    }
+
+
+def _roas(revenue: Decimal, spend: Decimal) -> float | None:
+    return round(float(revenue / spend), 2) if spend > 0 else None
+
+
+def _ads_offer_row(offer_id: str, cost: _AdsCost, offer, sales: tuple[int, int, Decimal]) -> dict:
+    orders, items, revenue = sales
+    return {
+        "offer_id": offer_id,
+        "offer_name": cost.name,
+        "publication_status": offer.publication_status if offer else "UNKNOWN",
+        "current_price": float(offer.price) if offer and offer.price is not None else None,
+        **cost.as_dict(),
+        "orders_count": orders,
+        "items_sold": items,
+        "revenue": float(revenue),
+        "roas": _roas(revenue, cost.net),
+    }
+
+
 @cached_stats(
     "ads-offer-analytics",
     sources=["allegro.billing", "db.allegro_offers", "db.order_products", "db.orders"],
     export=True,
 )
 def stats_ads_offer_analytics(filters, *, export_format):
-    """Priorytet C: rozszerzone dane reklam i offer analytics na bazie dostepnych danych."""
+    """Koszty reklam ofert i kampanii z billingu, zestawione ze sprzedaza."""
     access_token = settings_store.get("ALLEGRO_ACCESS_TOKEN")
     if not access_token:
         return _json_error(
@@ -322,243 +429,66 @@ def stats_ads_offer_analytics(filters, *, export_format):
     entries = fetch_all_billing_entries(
         access_token, occurred_at_gte=since, occurred_at_lte=until
     )
+    offer_costs, campaign_costs, account_ads = _collect_ads_costs(entries)
 
-    ads_types = {"NSP", "ADS", "FEA", "DPG", "PRO"}
-    promoted_commission_types = {"BRG", "FSF"}
-    bonus_types = {"CB2"}
-
-    offer_costs: dict[str, dict[str, Decimal | str]] = {}
-    campaign_costs: dict[str, dict[str, Decimal | str]] = {}
-    account_level_ads_total = Decimal("0")
-
-    for entry in entries:
-        type_id = (entry.get("type") or {}).get("id") or "UNKNOWN"
-        amount = Decimal(str((entry.get("value") or {}).get("amount") or 0))
-        offer_info = entry.get("offer") or {}
-        offer_id = str(offer_info.get("id") or "").strip()
-        offer_name = offer_info.get("name") or "-"
-
-        campaign_info = entry.get("campaign") or {}
-        campaign_id = str(
-            campaign_info.get("id")
-            or entry.get("campaignId")
-            or entry.get("campaign_id")
-            or ""
-        ).strip()
-        campaign_name = (
-            campaign_info.get("name")
-            or entry.get("campaignName")
-            or entry.get("campaign_name")
-            or campaign_id
-            or "-"
-        )
-
-        if type_id not in (ads_types | promoted_commission_types | bonus_types):
-            continue
-
-        if not offer_id:
-            if type_id in ads_types and amount < 0:
-                account_level_ads_total += abs(amount)
-            # Wpisy kampanii bez offer_id nadal moga byc przydatne do agregacji kampanijnej.
-            if campaign_id:
-                campaign_row = campaign_costs.setdefault(
-                    campaign_id,
-                    {
-                        "campaign_id": campaign_id,
-                        "campaign_name": str(campaign_name),
-                        "ads_fee": Decimal("0"),
-                        "promoted_commission": Decimal("0"),
-                        "campaign_bonus": Decimal("0"),
-                    },
-                )
-                if type_id in ads_types and amount < 0:
-                    campaign_row["ads_fee"] = Decimal(str(campaign_row["ads_fee"])) + abs(amount)
-                elif type_id in promoted_commission_types and amount < 0:
-                    campaign_row["promoted_commission"] = Decimal(str(campaign_row["promoted_commission"])) + abs(amount)
-                elif type_id in bonus_types and amount > 0:
-                    campaign_row["campaign_bonus"] = Decimal(str(campaign_row["campaign_bonus"])) + amount
-            continue
-
-        row = offer_costs.setdefault(
-            offer_id,
-            {
-                "offer_id": offer_id,
-                "offer_name": str(offer_name),
-                "ads_fee": Decimal("0"),
-                "promoted_commission": Decimal("0"),
-                "campaign_bonus": Decimal("0"),
-            },
-        )
-
-        if type_id in ads_types and amount < 0:
-            row["ads_fee"] = Decimal(str(row["ads_fee"])) + abs(amount)
-        elif type_id in promoted_commission_types and amount < 0:
-            row["promoted_commission"] = Decimal(str(row["promoted_commission"])) + abs(amount)
-        elif type_id in bonus_types and amount > 0:
-            row["campaign_bonus"] = Decimal(str(row["campaign_bonus"])) + amount
-
-        if campaign_id:
-            campaign_row = campaign_costs.setdefault(
-                campaign_id,
-                {
-                    "campaign_id": campaign_id,
-                    "campaign_name": str(campaign_name),
-                    "ads_fee": Decimal("0"),
-                    "promoted_commission": Decimal("0"),
-                    "campaign_bonus": Decimal("0"),
-                },
-            )
-            if type_id in ads_types and amount < 0:
-                campaign_row["ads_fee"] = Decimal(str(campaign_row["ads_fee"])) + abs(amount)
-            elif type_id in promoted_commission_types and amount < 0:
-                campaign_row["promoted_commission"] = Decimal(str(campaign_row["promoted_commission"])) + abs(amount)
-            elif type_id in bonus_types and amount > 0:
-                campaign_row["campaign_bonus"] = Decimal(str(campaign_row["campaign_bonus"])) + amount
-
-    start_ts = _to_ts(filters.date_from)
-    end_ts = _to_ts(filters.date_to)
     with get_session() as db:
-        offers_map = {
-            o.offer_id: o
-            for o in db.query(AllegroOffer).filter(AllegroOffer.offer_id.in_(list(offer_costs.keys()))).all()
+        offers = {
+            offer.offer_id: offer
+            for offer in db.query(AllegroOffer).filter(AllegroOffer.offer_id.in_(offer_costs))
         }
-        active_offers_total = db.query(AllegroOffer).filter(AllegroOffer.publication_status == "ACTIVE").count()
-
-        orders = _fetch_orders(db, filters, start_ts, end_ts)
-        order_ids = [o.order_id for o in orders]
-
-        sales_by_offer: dict[str, dict[str, Decimal | int]] = defaultdict(lambda: {"orders": 0, "items": 0, "revenue": Decimal("0")})
-        if order_ids:
-            sales_rows = (
-                db.query(
-                    OrderProduct.auction_id,
-                    func.count(func.distinct(OrderProduct.order_id)).label("orders"),
-                    func.sum(OrderProduct.quantity).label("items"),
-                    func.sum(OrderProduct.price_brutto * OrderProduct.quantity).label("revenue"),
-                )
-                .filter(
-                    OrderProduct.order_id.in_(order_ids),
-                    OrderProduct.auction_id.isnot(None),
-                )
-                .group_by(OrderProduct.auction_id)
-                .all()
-            )
-            for row in sales_rows:
-                oid = str(row.auction_id)
-                sales_by_offer[oid] = {
-                    "orders": int(row.orders or 0),
-                    "items": int(row.items or 0),
-                    "revenue": Decimal(str(row.revenue or 0)),
-                }
-
-    top_rows: list[dict] = []
-    total_offer_ads_fee = Decimal("0")
-    total_promoted_commission = Decimal("0")
-    total_campaign_bonus = Decimal("0")
-    offers_with_sales = 0
-    total_offer_revenue = Decimal("0")
-
-    for offer_id, row in offer_costs.items():
-        ads_fee = Decimal(str(row["ads_fee"]))
-        promoted_commission = Decimal(str(row["promoted_commission"]))
-        campaign_bonus = Decimal(str(row["campaign_bonus"]))
-        net_ads_spend = ads_fee + promoted_commission - campaign_bonus
-
-        total_offer_ads_fee += ads_fee
-        total_promoted_commission += promoted_commission
-        total_campaign_bonus += campaign_bonus
-
-        offer_db = offers_map.get(offer_id)
-        sales = sales_by_offer.get(offer_id, {"orders": 0, "items": 0, "revenue": Decimal("0")})
-        if int(sales["orders"]) > 0:
-            offers_with_sales += 1
-        total_offer_revenue += Decimal(str(sales["revenue"]))
-
-        roas = None
-        if net_ads_spend > 0:
-            roas = round(float(Decimal(str(sales["revenue"])) / net_ads_spend), 2)
-
-        top_rows.append(
-            {
-                "offer_id": offer_id,
-                "offer_name": row["offer_name"],
-                "publication_status": offer_db.publication_status if offer_db else "UNKNOWN",
-                "current_price": float(Decimal(str(offer_db.price))) if offer_db and offer_db.price is not None else None,
-                "ads_fee": float(ads_fee),
-                "promoted_commission": float(promoted_commission),
-                "campaign_bonus": float(campaign_bonus),
-                "net_ads_spend": float(net_ads_spend),
-                "orders_count": int(sales["orders"]),
-                "items_sold": int(sales["items"]),
-                "revenue": float(Decimal(str(sales["revenue"]))),
-                "roas": roas,
-            }
+        active_offers = (
+            db.query(AllegroOffer).filter(AllegroOffer.publication_status == "ACTIVE").count()
         )
+        orders = _fetch_orders(db, filters, _to_ts(filters.date_from), _to_ts(filters.date_to))
+        all_sales = _sales_by_offer(db, [order.order_id for order in orders])
 
-    top_rows.sort(key=lambda r: (r["net_ads_spend"], r["ads_fee"]), reverse=True)
-
-    top_campaigns: list[dict] = []
-    for row in campaign_costs.values():
-        ads_fee = Decimal(str(row["ads_fee"]))
-        promoted_commission = Decimal(str(row["promoted_commission"]))
-        campaign_bonus = Decimal(str(row["campaign_bonus"]))
-        net_ads_spend = ads_fee + promoted_commission - campaign_bonus
-        top_campaigns.append(
-            {
-                "campaign_id": str(row["campaign_id"]),
-                "campaign_name": str(row["campaign_name"]),
-                "ads_fee": float(ads_fee),
-                "promoted_commission": float(promoted_commission),
-                "campaign_bonus": float(campaign_bonus),
-                "net_ads_spend": float(net_ads_spend),
-            }
-        )
-    top_campaigns.sort(key=lambda item: item["net_ads_spend"], reverse=True)
-
-    net_offer_ads_spend = total_offer_ads_fee + total_promoted_commission - total_campaign_bonus
-    roas_offer_level = None
-    if net_offer_ads_spend > 0:
-        roas_offer_level = round(float(total_offer_revenue / net_offer_ads_spend), 2)
-
+    sales = {offer_id: all_sales.get(offer_id, (0, 0, Decimal("0"))) for offer_id in offer_costs}
+    top_offers = sorted(
+        (
+            _ads_offer_row(offer_id, cost, offers.get(offer_id), sales[offer_id])
+            for offer_id, cost in offer_costs.items()
+        ),
+        key=lambda row: (row["net_ads_spend"], row["ads_fee"]),
+        reverse=True,
+    )
     if export_format:
-        export_rows = [
-            {
-                "offer_id": row["offer_id"],
-                "offer_name": row["offer_name"],
-                "publication_status": row["publication_status"],
-                "current_price": row["current_price"],
-                "ads_fee": row["ads_fee"],
-                "promoted_commission": row["promoted_commission"],
-                "campaign_bonus": row["campaign_bonus"],
-                "net_ads_spend": row["net_ads_spend"],
-                "orders_count": row["orders_count"],
-                "items_sold": row["items_sold"],
-                "revenue": row["revenue"],
-                "roas": row["roas"],
-            }
-            for row in top_rows
-        ]
-        return _export_table(export_rows, "ads_offer_analytics", export_format)
+        return _export_table(top_offers, "ads_offer_analytics", export_format)
+
+    top_campaigns = sorted(
+        (
+            {"campaign_id": campaign_id, "campaign_name": cost.name, **cost.as_dict()}
+            for campaign_id, cost in campaign_costs.items()
+        ),
+        key=lambda row: row["net_ads_spend"],
+        reverse=True,
+    )
+    total = _AdsCost(
+        "",
+        sum((cost.ads_fee for cost in offer_costs.values()), Decimal("0")),
+        sum((cost.promoted_commission for cost in offer_costs.values()), Decimal("0")),
+        sum((cost.campaign_bonus for cost in offer_costs.values()), Decimal("0")),
+    )
+    revenue = sum((row[2] for row in sales.values()), Decimal("0"))
 
     return {
         "summary": {
-            "account_level_ads_total": float(account_level_ads_total),
-            "offer_ads_total": float(total_offer_ads_fee),
-            "promoted_commission_total": float(total_promoted_commission),
-            "campaign_bonus_total": float(total_campaign_bonus),
-            "net_ads_spend_total": float(total_offer_ads_fee + total_promoted_commission - total_campaign_bonus + account_level_ads_total),
+            "account_level_ads_total": float(account_ads),
+            "offer_ads_total": float(total.ads_fee),
+            "promoted_commission_total": float(total.promoted_commission),
+            "campaign_bonus_total": float(total.campaign_bonus),
+            "net_ads_spend_total": float(total.net + account_ads),
             "offers_with_ads_cost": len(offer_costs),
-            "active_offers_total": active_offers_total,
-            "offers_with_sales": offers_with_sales,
-            "offer_attributed_revenue": float(total_offer_revenue),
-            "roas_offer_level": roas_offer_level,
+            "active_offers_total": active_offers,
+            "offers_with_sales": sum(1 for row in sales.values() if row[0] > 0),
+            "offer_attributed_revenue": float(revenue),
+            "roas_offer_level": _roas(revenue, total.net),
             "campaigns_detected": len(campaign_costs),
         },
-        "top_offers": top_rows[:12],
+        "top_offers": top_offers[:12],
         "top_campaigns": top_campaigns[:12],
         "availability": {
             "offer_level_ads_cost": True,
-            "campaign_level_ads_cost": len(campaign_costs) > 0,
+            "campaign_level_ads_cost": bool(campaign_costs),
             "offer_level_views_ctr": False,
             "offer_level_conversion": False,
             "note": "Dostepne: koszty reklam i prowizje promowane z billing entries + dane ofert/sprzedazy z DB. Brak natywnego feedu views/CTR/conversion w obecnej integracji.",

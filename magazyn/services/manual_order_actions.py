@@ -6,10 +6,10 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import desc
 
+from ..domain.order_status_query import latest_status
 from ..domain.carriers import CARRIER_ALLEGRO, carrier_from_name
-from ..models.orders import Order, OrderStatusLog
+from ..models.orders import Order
 from .order_status import add_order_status
 from .print_agent_storage import PrintAgentStorage
 
@@ -53,16 +53,6 @@ def _refresh_manual_order_profit(db, order: Order) -> None:
     )
 
 
-def _current_status(db, order_id: str) -> Optional[str]:
-    latest = (
-        db.query(OrderStatusLog)
-        .filter(OrderStatusLog.order_id == order_id)
-        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-        .first()
-    )
-    return latest.status if latest else None
-
-
 def apply_manual_tracking(
     db,
     order: Order,
@@ -83,7 +73,7 @@ def apply_manual_tracking(
         order.courier_code = resolved_courier
 
     db.flush()
-    should_advance = advance_status and _current_status(db, order.order_id) in {
+    should_advance = advance_status and latest_status(db, order.order_id) in {
         None,
         "pobrano",
         "blad_druku",

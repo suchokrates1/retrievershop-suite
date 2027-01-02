@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Tuple
 
-from .print_agent_config import is_cod_order
+from ..domain.cod import is_cod_order
 from .print_agent_errors import ApiError, IncompleteReceiverData, ShipmentRejected
 from .print_agent_order_data import apply_package_tracking, build_last_order_data
 from .print_agent_status import set_print_error_status

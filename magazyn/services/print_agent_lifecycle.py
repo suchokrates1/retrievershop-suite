@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any, Callable
 
+from .label_agent_loop import agent_loop
+
 WorkerFactory = Callable[[Any], Any]
 
 
@@ -19,7 +21,7 @@ def start_agent_thread(agent: Any, *, worker_factories: Iterable[WorkerFactory])
     agent._lock_handle = agent._heartbeat_lock.lock_handle
     agent._stop_event = agent._thread_runtime.stop_event
     if not agent._thread_runtime.start(
-        agent._agent_loop,
+        lambda: agent_loop(agent),
         already_running_message="Print agent already running",
         started_message="Print agent thread started",
     ):

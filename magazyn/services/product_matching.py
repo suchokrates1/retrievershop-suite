@@ -5,48 +5,15 @@ from __future__ import annotations
 import re
 
 from magazyn.constants import SIZE_ALIASES
-
-
-def _extract_model_series(name: str) -> str:
-    """Extract model series name from product name."""
-    if not name:
-        return ""
-    name_lower = name.lower()
-    model_series = [
-        "front line premium cordura",
-        "front line premium",
-        "front line cordura",
-        "front line",
-        "tropical",
-        "active pro+",
-        "active",
-        "outdoor",
-        "classic",
-        "comfort",
-        "sport",
-        "easy walk",
-        "lumen lite",
-        "lumen",
-        "amor",
-        "blossom",
-        "neon",
-        "reflective",
-        "dogi",
-        "adventure soft",
-        "adventure dog",
-        "adventure",
-        "handy",
-        "dive",
-        "chłodząca",
-        "security",
-        "safe hiking",
-        "trail bag",
-    ]
-
-    for series in model_series:
-        if series in name_lower:
-            return series
-    return ""
+from magazyn.domain.catalog import (
+    category_key,
+    color_components,
+    color_from_code,
+    color_key,
+    detect_category,
+    detect_series,
+    series_key,
+)
 
 
 def _parse_tiptop_sku(sku: str) -> dict:
@@ -57,48 +24,6 @@ def _parse_tiptop_sku(sku: str) -> dict:
     parts = sku.split("-")
     if len(parts) < 4:
         return {}
-
-    series_map = {
-        "frolin-prem": "front line premium",
-        "frolin-cor": "front line cordura",
-        "frolin": "front line",
-        "tropic": "tropical",
-        "tropi": "tropical",
-        "active": "active",
-        "outdoo": "outdoor",
-        "classic": "classic",
-        "comfort": "comfort",
-        "sport": "sport",
-        "lumen": "lumen",
-        "dogi": "dogi",
-        "advent": "adventure",
-        "blossom": "blossom",
-        "amor": "amor",
-        "neon": "neon",
-        "handy": "handy",
-        "dive": "dive",
-        "chl": "chłodząca",
-        "securi": "security",
-    }
-    color_map = {
-        "CZA": "czarny",
-        "CZE": "czerwony",
-        "BRA": "brązowy",
-        "ROZ": "różowy",
-        "POM": "pomarańczowy",
-        "TUR": "turkusowy",
-        "BIA": "biały",
-        "NIE": "niebieski",
-        "ZIE": "zielony",
-        "SZA": "szary",
-        "FIO": "fioletowy",
-        "ZOL": "żółty",
-        "LIM": "limonkowy",
-        "LIL": "liliowy",
-        "BAN": "bananowy",
-        "KHA": "khaki",
-        "GRA": "granatowy",
-    }
 
     if len(parts) >= 5:
         color_code = parts[-1]
@@ -111,38 +36,28 @@ def _parse_tiptop_sku(sku: str) -> dict:
     else:
         return {}
 
-    series_code = "-".join(series_parts)
     size_upper = size.upper()
     return {
-        "series": series_map.get(series_code, ""),
+        "series": detect_series("-".join(series_parts)),
         "size": SIZE_ALIASES.get(size_upper, size_upper),
-        "color": color_map.get(color_code.upper(), "") if color_code else "",
+        "color": color_from_code(color_code),
         "color_code": color_code.upper() if color_code else "",
     }
 
 
-def _extract_category(name: str) -> str:
-    """Extract product category from name."""
-    if not name:
-        return ""
-    name_lower = name.lower()
-    if "smycz" in name_lower:
-        return "Smycz"
-    if "pas" in name_lower and ("bezpiecz" in name_lower or "samochodow" in name_lower):
-        return "Pas bezpieczeństwa"
-    if "obroża" in name_lower or "obroza" in name_lower or "obrozy" in name_lower:
-        return "Obroża"
-    if "szelki" in name_lower or "szelek" in name_lower:
-        return "Szelki"
-    if "kapok" in name_lower:
-        return "Kapok"
-    if "kamizelk" in name_lower:
-        return "Kamizelka"
-    if "saszetk" in name_lower:
-        return "Saszetki"
-    if "amortyzator" in name_lower:
-        return "Amortyzator"
-    return ""
+def _same_category(product_size, category: str) -> bool:
+    """Brak kategorii po jednej ze stron nie wyklucza."""
+    other = getattr(product_size, "category", "") or detect_category(product_size.name)
+    return not category or not other or category_key(category) == category_key(other)
+
+
+def colors_match(first: str | None, second: str | None) -> bool:
+    """Ten sam kolor albo skladnik dwukolorowego. Brak koloru nie wyklucza."""
+    return (
+        not first or not second
+        or color_key(first) == color_key(second)
+        or bool(color_components(first) & color_components(second))
+    )
 
 
 def _match_by_tiptop_sku(sku: str, ps_list, row_name: str = "") -> tuple:
@@ -153,25 +68,17 @@ def _match_by_tiptop_sku(sku: str, ps_list, row_name: str = "") -> tuple:
 
     target_series = parsed["series"]
     target_size = parsed.get("size", "").upper()
-    target_color = parsed.get("color", "").lower()
-    row_category = _extract_category(row_name)
+    row_category = detect_category(row_name)
 
     for product_size in ps_list:
-        ps_series = _extract_model_series(product_size.name)
-        ps_size = (product_size.size or "").upper()
-        ps_color = (product_size.color or "").lower()
-        ps_category = getattr(product_size, "category", "") or _extract_category(product_size.name)
-
-        if row_category and ps_category and row_category != ps_category:
+        if not _same_category(product_size, row_category):
             continue
-        if ps_series != target_series:
+        if series_key(detect_series(product_size.name)) != series_key(target_series):
             continue
-        if ps_size != target_size:
+        if (product_size.size or "").upper() != target_size:
             continue
-        if target_color and ps_color:
-            if target_color not in ps_color and ps_color not in target_color:
-                if target_color[:4] != ps_color[:4]:
-                    continue
+        if not colors_match(parsed["color"], product_size.color):
+            continue
 
         return product_size.ps_id, f"{product_size.name} ({product_size.color}) {product_size.size}", "sku"
 
@@ -201,11 +108,10 @@ def _fuzzy_match_product(row_name: str, row_color: str, row_size: str, ps_list) 
     if not row_name:
         return None, None, None
 
-    row_color_lower = (row_color or "").lower().strip()
     row_size_upper = (row_size or "").upper().strip()
     row_key_words = _normalize_name(row_name)
-    row_series = _extract_model_series(row_name)
-    row_category = _extract_category(row_name)
+    row_series = series_key(detect_series(row_name))
+    row_category = detect_category(row_name)
 
     if not row_key_words:
         return None, None, None
@@ -214,27 +120,16 @@ def _fuzzy_match_product(row_name: str, row_color: str, row_size: str, ps_list) 
     best_score = 0
 
     for product_size in ps_list:
-        ps_color_lower = (product_size.color or "").lower().strip()
         ps_size_upper = (product_size.size or "").upper().strip()
-        ps_series = _extract_model_series(product_size.name)
-        ps_category = getattr(product_size, "category", "") or _extract_category(product_size.name)
+        ps_series = series_key(detect_series(product_size.name))
 
-        if row_category and ps_category and row_category != ps_category:
+        if not _same_category(product_size, row_category):
             continue
         if row_size_upper and ps_size_upper and row_size_upper != ps_size_upper:
             continue
         if row_series and ps_series and row_series != ps_series:
             continue
-
-        color_match = False
-        if not row_color_lower or not ps_color_lower:
-            color_match = True
-        elif row_color_lower in ps_color_lower or ps_color_lower in row_color_lower:
-            color_match = True
-        elif row_color_lower[:4] == ps_color_lower[:4]:
-            color_match = True
-
-        if not color_match:
+        if not colors_match(row_color, product_size.color):
             continue
 
         ps_key_words = _normalize_name(product_size.name)
@@ -265,10 +160,9 @@ def _fuzzy_match_product(row_name: str, row_color: str, row_size: str, ps_list) 
 
 
 __all__ = [
-    "_extract_category",
-    "_extract_model_series",
     "_fuzzy_match_product",
     "_match_by_tiptop_sku",
     "_normalize_name",
     "_parse_tiptop_sku",
+    "colors_match",
 ]

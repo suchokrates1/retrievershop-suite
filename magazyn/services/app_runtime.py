@@ -70,7 +70,7 @@ def start_dev_token_refresher(app: Any) -> None:
 def start_print_agent_runtime(app_ctx: Any, agent: Any, config_error_type: type[Exception]) -> PrintAgentStartResult:
     try:
         agent.validate_env()
-        agent.ensure_db_init()
+        agent.storage.ensure_db()
         started = agent.start_agent_thread()
     except config_error_type as exc:
         app_ctx.logger.error(f"Failed to start print agent: {exc}")

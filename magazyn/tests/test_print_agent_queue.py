@@ -177,49 +177,57 @@ def test_blad_jednego_zamowienia_nie_zatrzymuje_kolejki(storage):
     processor.print_label.assert_called_once_with("Qg==", "pdf", "allegro_2")
 
 
-def _agent(storage, **overrides):
-    return SimpleNamespace(
-        storage=storage, load_queue=storage.load_queue, print_label=overrides.pop("print_label", Mock()),
-        get_order_packages=Mock(return_value=[]), get_label=Mock(), **overrides,
+@pytest.fixture
+def printing(monkeypatch):
+    """Drukarka i przesylki widziane przez ponowny wydruk."""
+    from magazyn.services import label_agent_integrations
+
+    fake = SimpleNamespace(
+        print_label=Mock(), get_order_packages=Mock(return_value=[]), get_label=Mock()
     )
+    for name, function in vars(fake).items():
+        monkeypatch.setattr(label_agent_integrations, name, function)
+    return fake
 
 
-def test_ponowny_wydruk_nie_kasuje_etykiet_dodanych_w_trakcie(storage):
+def _agent(storage):
+    return SimpleNamespace(storage=storage)
+
+
+def test_ponowny_wydruk_nie_kasuje_etykiet_dodanych_w_trakcie(storage, printing):
     _enqueue(storage, "allegro_1", ["QQ=="])
 
-    def print_label(*_):
-        _enqueue(storage, "allegro_2", ["Qg=="])
+    printing.print_label.side_effect = lambda *_: _enqueue(storage, "allegro_2", ["Qg=="])
 
-    assert reprint_order_labels("allegro_1", _agent(storage, print_label=print_label)).printed
+    assert reprint_order_labels("allegro_1", _agent(storage)).printed
     assert _queue(storage) == [("allegro_2", "Qg==", "queued", 0)]
 
 
-def test_nieudany_ponowny_wydruk_zostawia_etykiete_w_kolejce(storage):
+def test_nieudany_ponowny_wydruk_zostawia_etykiete_w_kolejce(storage, printing):
     _enqueue(storage, "allegro_1")
+    printing.print_label.side_effect = PrintError("x")
     with pytest.raises(PrintError):
-        reprint_order_labels(
-            "allegro_1", _agent(storage, print_label=Mock(side_effect=PrintError("x")))
-        )
+        reprint_order_labels("allegro_1", _agent(storage))
     assert _queue(storage) == [("allegro_1", "TEFCRUw=", "queued", 0)]
 
 
-def test_ponowny_wydruk_gdy_agent_juz_drukuje(storage):
+def test_ponowny_wydruk_gdy_agent_juz_drukuje(storage, printing):
     _enqueue(storage, "allegro_1")
     storage.claim_queued_print("allegro_1")
     agent = _agent(storage)
     assert reprint_order_labels("allegro_1", agent).printed is False
-    agent.print_label.assert_not_called()
+    printing.print_label.assert_not_called()
 
 
-def test_ponowny_wydruk_etykiety_inpost_ze_sklepu(storage):
+def test_ponowny_wydruk_etykiety_inpost_ze_sklepu(storage, printing):
     _add_order("woo_1", status="blad_druku")
     agent = _agent(storage)
-    agent.get_order_packages.return_value = [
+    printing.get_order_packages.return_value = [
         {"shipment_id": "700", "label_pdf_b64": "QQ==", "label_ext": "pdf"}
     ]
     assert reprint_order_labels("woo_1", agent).printed
-    agent.print_label.assert_called_once_with("QQ==", "pdf", "woo_1")
-    agent.get_label.assert_not_called()
+    printing.print_label.assert_called_once_with(agent, "QQ==", "pdf", "woo_1")
+    printing.get_label.assert_not_called()
     assert _status("woo_1")[0] == "wydrukowano"
 
 

@@ -95,7 +95,7 @@ def is_confirmed(offer: Optional[AllegroOffer]) -> bool:
 
 def title_hint(db, title: str) -> Optional[ProductSize]:
     """Rozmiar odczytany z tytulu - wylacznie podpowiedz dla czlowieka."""
-    from ..services.order_sync import match_product_to_warehouse
+    from .title_matching import match_product_to_warehouse
 
     name, size, color = parse_product_info({"name": title or ""})
     if not name or not size:

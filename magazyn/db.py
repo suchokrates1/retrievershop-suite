@@ -3,12 +3,13 @@ from contextlib import contextmanager
 import logging
 import secrets
 import sqlite3
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from werkzeug.security import generate_password_hash
 
+from .domain.money import money
 from .models.base import Base
 from .models.registry import import_all_models
 from .models.users import User
@@ -24,10 +25,6 @@ import_all_models()
 from . import session_hooks  # noqa: E402,F401  rejestruje zdarzenia sesji
 
 
-def to_decimal(value) -> Decimal:
-    if isinstance(value, Decimal):
-        return value.quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-    return Decimal(str(value)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
 
 engine = None
 SessionLocal = None
@@ -303,7 +300,7 @@ def record_purchase(
         quantity,
         price,
         session_factory=get_session,
-        decimal_converter=to_decimal,
+        decimal_converter=money,
         purchase_date=purchase_date,
         barcode=barcode,
         invoice_number=invoice_number,
@@ -333,7 +330,7 @@ def record_sale(
         product_id,
         size,
         quantity,
-        decimal_converter=to_decimal,
+        decimal_converter=money,
         purchase_cost=purchase_cost,
         sale_price=sale_price,
         shipping_cost=shipping_cost,
@@ -365,7 +362,7 @@ def consume_stock(
         size,
         quantity,
         session_factory=get_session,
-        decimal_converter=to_decimal,
+        decimal_converter=money,
         twoplaces=TWOPLACES,
         low_stock_threshold=settings.LOW_STOCK_THRESHOLD,
         order_id=order_id,

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from sqlalchemy import desc, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from ..domain.order_status_query import latest_status_entry
 from ..domain.order_status_query import latest_status_log_ids
 from ..models.orders import Order, OrderProduct, OrderStatusLog
 from ..models.returns import Return
@@ -40,12 +41,7 @@ class OrderRepository:
         return [row.order_id for row in query.order_by(Order.date_add.asc()).all()]
 
     def latest_status(self, order_id: str) -> OrderStatusLog | None:
-        return (
-            self.db.query(OrderStatusLog)
-            .filter(OrderStatusLog.order_id == order_id)
-            .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-            .first()
-        )
+        return latest_status_entry(self.db, order_id)
 
     def order_products(self, order_id: str) -> list[OrderProduct]:
         return self.db.query(OrderProduct).filter(OrderProduct.order_id == order_id).all()

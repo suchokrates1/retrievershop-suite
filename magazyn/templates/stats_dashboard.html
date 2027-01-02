@@ -204,7 +204,7 @@
             <template x-if="!returnsLoading && returnsError">
                 <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                     <span x-text="'Błąd: ' + returnsError"></span>
-                    <button class="btn btn-xs btn-outline ml-auto" @click="loadReturns()">Ponów</button>
+                    <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('returns')">Ponów</button>
                 </div>
             </template>
             <template x-if="!returnsLoading && !returnsError && !returnsLoaded">
@@ -239,7 +239,7 @@
             <template x-if="!logisticsLoading && logisticsError">
                 <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                     <span x-text="'Błąd: ' + logisticsError"></span>
-                    <button class="btn btn-xs btn-outline ml-auto" @click="loadLogistics()">Ponów</button>
+                    <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('logistics')">Ponów</button>
                 </div>
             </template>
             <template x-if="!logisticsLoading && !logisticsError && !logisticsLoaded">
@@ -364,7 +364,7 @@
     <section class="chart-wrap lazy-section reveal mb-6" x-ref="orderFunnelSection">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-lg font-semibold">Lejek zamówień i czasy przejść statusów</h3>
-            <button class="btn btn-xs btn-primary" @click="loadOrderFunnel()">Odśwież</button>
+            <button class="btn btn-xs btn-primary" @click="loadSection('orderFunnel')">Odśwież</button>
         </div>
         
         <template x-if="orderFunnelLoading">
@@ -378,7 +378,7 @@
         <template x-if="!orderFunnelLoading && orderFunnelError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + orderFunnelError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadOrderFunnel()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('orderFunnel')">Ponów</button>
             </div>
         </template>
         
@@ -449,7 +449,7 @@
         <template x-if="!shipmentErrorsLoading && shipmentErrorsError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + shipmentErrorsError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadShipmentErrors()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('shipmentErrors')">Ponów</button>
             </div>
         </template>
         
@@ -507,7 +507,7 @@
     <section class="chart-wrap lazy-section reveal mb-6" x-ref="customerSupportSection">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-lg font-semibold">Obsługa Klienta - KPI</h3>
-            <button class="btn btn-xs btn-primary" @click="loadCustomerSupport()">Odśwież</button>
+            <button class="btn btn-xs btn-primary" @click="loadSection('customerSupport')">Odśwież</button>
         </div>
 
         <template x-if="customerSupportLoading">
@@ -521,7 +521,7 @@
         <template x-if="!customerSupportLoading && customerSupportError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + customerSupportError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadCustomerSupport()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('customerSupport')">Ponów</button>
             </div>
         </template>
 
@@ -566,7 +566,7 @@
     <section class="chart-wrap lazy-section reveal mb-6" x-ref="invoiceCoverageSection">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-lg font-semibold">Pokrycie faktur</h3>
-            <button class="btn btn-xs btn-primary" @click="loadInvoiceCoverage()">Odśwież</button>
+            <button class="btn btn-xs btn-primary" @click="loadSection('invoiceCoverage')">Odśwież</button>
         </div>
 
         <template x-if="invoiceCoverageLoading">
@@ -579,7 +579,7 @@
         <template x-if="!invoiceCoverageLoading && invoiceCoverageError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + invoiceCoverageError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadInvoiceCoverage()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('invoiceCoverage')">Ponów</button>
             </div>
         </template>
 
@@ -619,7 +619,7 @@
             <div class="flex gap-2">
                 <button class="btn btn-xs btn-outline" @click="exportFile('/api/stats/ads-offer-analytics?format=csv')">CSV</button>
                 <button class="btn btn-xs btn-outline" @click="exportFile('/api/stats/ads-offer-analytics?format=xlsx')">XLSX</button>
-                <button class="btn btn-xs btn-primary" @click="loadAdsOfferAnalytics()">Odśwież</button>
+                <button class="btn btn-xs btn-primary" @click="loadSection('adsOfferAnalytics')">Odśwież</button>
             </div>
         </div>
 
@@ -634,7 +634,7 @@
         <template x-if="!adsOfferAnalyticsLoading && adsOfferAnalyticsError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + adsOfferAnalyticsError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadAdsOfferAnalytics()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('adsOfferAnalytics')">Ponów</button>
             </div>
         </template>
 
@@ -724,7 +724,7 @@
     <section class="chart-wrap lazy-section reveal mb-6" x-ref="refundTimelineSection">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-lg font-semibold">Czas rozliczenia zwrotów</h3>
-            <button class="btn btn-xs btn-primary" @click="loadRefundTimeline()">Odśwież</button>
+            <button class="btn btn-xs btn-primary" @click="loadSection('refundTimeline')">Odśwież</button>
         </div>
 
         <template x-if="refundTimelineLoading">
@@ -737,7 +737,7 @@
         <template x-if="!refundTimelineLoading && refundTimelineError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + refundTimelineError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadRefundTimeline()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('refundTimeline')">Ponów</button>
             </div>
         </template>
 
@@ -796,7 +796,7 @@
             <template x-if="!productsLoading && productsError">
                 <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                     <span x-text="'Błąd: ' + productsError"></span>
-                    <button class="btn btn-xs btn-outline ml-auto" @click="loadProducts()">Ponów</button>
+                    <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('products')">Ponów</button>
                 </div>
             </template>
             <template x-if="!productsLoading && !productsError && !productsLoaded">
@@ -842,7 +842,7 @@
             <template x-if="!competitionLoading && competitionError">
                 <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                     <span x-text="'Błąd: ' + competitionError"></span>
-                    <button class="btn btn-xs btn-outline ml-auto" @click="loadCompetition()">Ponów</button>
+                    <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('competition')">Ponów</button>
                 </div>
             </template>
             <template x-if="!competitionLoading && !competitionError && !competitionLoaded">
@@ -876,7 +876,7 @@
     <section class="chart-wrap lazy-section reveal mb-6" x-ref="offerPublicationHistorySection">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-lg font-semibold">Historia zmian ofert Allegro</h3>
-            <button class="btn btn-xs btn-primary" @click="loadOfferPublicationHistory()">Odśwież</button>
+            <button class="btn btn-xs btn-primary" @click="loadSection('offerPublicationHistory')">Odśwież</button>
         </div>
 
         <template x-if="offerPublicationHistoryLoading">
@@ -890,7 +890,7 @@
         <template x-if="!offerPublicationHistoryLoading && offerPublicationHistoryError">
             <div class="alert alert-error text-sm flex items-center gap-2 py-2">
                 <span x-text="'Błąd: ' + offerPublicationHistoryError"></span>
-                <button class="btn btn-xs btn-outline ml-auto" @click="loadOfferPublicationHistory()">Ponów</button>
+                <button class="btn btn-xs btn-outline ml-auto" @click="loadSection('offerPublicationHistory')">Ponów</button>
             </div>
         </template>
 
@@ -1021,6 +1021,29 @@ function statsDashboard() {
         return local.toISOString().slice(0, 10);
     };
 
+    // Sekcje wczytywane po przewinieciu. Wartosc to puste dane, zanim przyjda prawdziwe.
+    const SECTIONS = {
+        returns: { summary: {}, alerts: [] },
+        logistics: { summary: {}, alerts: [] },
+        products: { rows: [] },
+        competition: { rows: [] },
+        orderFunnel: { funnel: [], transitions: {}, summary: {} },
+        shipmentErrors: { total_errors: 0, unresolved_total: 0, by_error_type: {}, by_delivery_method: {}, summary: {} },
+        customerSupport: { summary: {}, by_type: {} },
+        invoiceCoverage: { summary: {}, missing_orders: [] },
+        adsOfferAnalytics: { summary: {}, top_offers: [], top_campaigns: [], availability: {} },
+        refundTimeline: { summary: {}, transitions: {} },
+        offerPublicationHistory: { summary: {}, publication_status: {}, daily_series: [], top_changed_offers: [] },
+    };
+    const latestRequest = {};
+    const sectionState = {};
+    for (const [name, emptyData] of Object.entries(SECTIONS)) {
+        sectionState[name + 'Loaded'] = false;
+        sectionState[name + 'Loading'] = false;
+        sectionState[name + 'Error'] = null;
+        sectionState[name + 'Data'] = emptyData;
+    }
+
     return {
         loading: false,
         selectedPreset: 'ytd',
@@ -1042,50 +1065,7 @@ function statsDashboard() {
         salesChartTitle: 'Porównanie miesięcy sprzedaży',
         salesMeta: '-',
         drillDownText: 'Wybierz zakres kilku miesięcy lub własny i kliknij punkt wykresu, aby zobaczyć szczegóły bucketu.',
-        returnsLoaded: false,
-        returnsLoading: false,
-        returnsError: null,
-        logisticsLoaded: false,
-        logisticsLoading: false,
-        logisticsError: null,
-        productsLoaded: false,
-        productsLoading: false,
-        productsError: null,
-        competitionLoaded: false,
-        competitionLoading: false,
-        competitionError: null,
-        returnsData: { summary: {}, alerts: [] },
-        logisticsData: { summary: {}, alerts: [] },
-        productsData: { rows: [] },
-        competitionData: { rows: [] },
-        orderFunnelLoaded: false,
-        orderFunnelLoading: false,
-        orderFunnelError: null,
-        orderFunnelData: { funnel: [], transitions: {}, summary: {} },
-        shipmentErrorsLoaded: false,
-        shipmentErrorsLoading: false,
-        shipmentErrorsError: null,
-        shipmentErrorsData: { total_errors: 0, unresolved_total: 0, by_error_type: {}, by_delivery_method: {}, summary: {} },
-        customerSupportLoaded: false,
-        customerSupportLoading: false,
-        customerSupportError: null,
-        customerSupportData: { summary: {}, by_type: {} },
-        invoiceCoverageLoaded: false,
-        invoiceCoverageLoading: false,
-        invoiceCoverageError: null,
-        invoiceCoverageData: { summary: {}, missing_orders: [] },
-        adsOfferAnalyticsLoaded: false,
-        adsOfferAnalyticsLoading: false,
-        adsOfferAnalyticsError: null,
-        adsOfferAnalyticsData: { summary: {}, top_offers: [], top_campaigns: [], availability: {} },
-        refundTimelineLoaded: false,
-        refundTimelineLoading: false,
-        refundTimelineError: null,
-        refundTimelineData: { summary: {}, transitions: {} },
-        offerPublicationHistoryLoaded: false,
-        offerPublicationHistoryLoading: false,
-        offerPublicationHistoryError: null,
-        offerPublicationHistoryData: { summary: {}, publication_status: {}, daily_series: [], top_changed_offers: [] },
+        ...sectionState,
         telemetryRows: [],
         salesChart: null,
         splitChart: null,
@@ -1212,51 +1192,21 @@ function statsDashboard() {
 
         async refreshAll() {
             this.loading = true;
-            const reload = {
-                returns: this.returnsLoaded || !!this.returnsError,
-                logistics: this.logisticsLoaded || !!this.logisticsError,
-                products: this.productsLoaded || !!this.productsError,
-                competition: this.competitionLoaded || !!this.competitionError,
-                customerSupport: this.customerSupportLoaded || !!this.customerSupportError,
-                invoiceCoverage: this.invoiceCoverageLoaded || !!this.invoiceCoverageError,
-                adsOfferAnalytics: this.adsOfferAnalyticsLoaded || !!this.adsOfferAnalyticsError,
-                refundTimeline: this.refundTimelineLoaded || !!this.refundTimelineError,
-                offerPublicationHistory: this.offerPublicationHistoryLoaded || !!this.offerPublicationHistoryError,
-            };
-            this.returnsLoaded = false; this.returnsError = null;
-            this.logisticsLoaded = false; this.logisticsError = null;
-            this.productsLoaded = false; this.productsError = null;
-            this.competitionLoaded = false; this.competitionError = null;
-            this.customerSupportLoaded = false; this.customerSupportError = null;
-            this.invoiceCoverageLoaded = false; this.invoiceCoverageError = null;
-            this.adsOfferAnalyticsLoaded = false; this.adsOfferAnalyticsError = null;
-            this.refundTimelineLoaded = false; this.refundTimelineError = null;
-            this.offerPublicationHistoryLoaded = false; this.offerPublicationHistoryError = null;
+            const visited = Object.keys(SECTIONS).filter(
+                (name) => this[name + 'Loaded'] || this[name + 'Loading'] || this[name + 'Error']
+            );
+            visited.forEach((name) => { this[name + 'Loaded'] = false; this[name + 'Error'] = null; });
             try {
-                const q = this.buildQuery();
-                const [overview, sales, profit] = await Promise.all([
-                    fetch('/api/stats/overview?' + q).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
-                    fetch('/api/stats/sales?' + q).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
-                    fetch('/api/stats/profit?' + q).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
-                ]);
+                const [overview, sales, profit] = await Promise.all(
+                    ['overview', 'sales', 'profit'].map((endpoint) => this.fetchStats(endpoint))
+                );
                 this.updateCards(overview, sales, profit);
                 requestAnimationFrame(() => {
                     this.renderSalesChart(sales);
                     this.renderSplitChart(sales);
                     this.renderWaterfallChart(profit);
                 });
-                await Promise.all([
-                    this.loadTelemetry(),
-                    reload.returns ? this.loadReturns() : Promise.resolve(),
-                    reload.logistics ? this.loadLogistics() : Promise.resolve(),
-                    reload.products ? this.loadProducts() : Promise.resolve(),
-                    reload.competition ? this.loadCompetition() : Promise.resolve(),
-                    reload.customerSupport ? this.loadCustomerSupport() : Promise.resolve(),
-                    reload.invoiceCoverage ? this.loadInvoiceCoverage() : Promise.resolve(),
-                    reload.adsOfferAnalytics ? this.loadAdsOfferAnalytics() : Promise.resolve(),
-                    reload.refundTimeline ? this.loadRefundTimeline() : Promise.resolve(),
-                    reload.offerPublicationHistory ? this.loadOfferPublicationHistory() : Promise.resolve(),
-                ]);
+                await Promise.all([this.loadTelemetry(), ...visited.map((name) => this.loadSection(name))]);
             } catch(e) {
                 this.salesMeta = 'Błąd API: ' + (e.message || 'nieznany');
             } finally {
@@ -1458,101 +1408,41 @@ function statsDashboard() {
         },
 
         setupLazyLoading() {
+            const names = Object.keys(SECTIONS);
             const observer = new IntersectionObserver((entries) => {
-                entries.forEach((entry) => {
-                    if (!entry.isIntersecting) return;
-                    if (entry.target === this.$refs.returnsSection && !this.returnsLoaded && !this.returnsLoading) this.loadReturns();
-                    if (entry.target === this.$refs.logisticsSection && !this.logisticsLoaded && !this.logisticsLoading) this.loadLogistics();
-                    if (entry.target === this.$refs.orderFunnelSection && !this.orderFunnelLoaded && !this.orderFunnelLoading) this.loadOrderFunnel();
-                    if (entry.target === this.$refs.shipmentErrorsSection && !this.shipmentErrorsLoaded && !this.shipmentErrorsLoading) this.loadShipmentErrors();
-                    if (entry.target === this.$refs.customerSupportSection && !this.customerSupportLoaded && !this.customerSupportLoading) this.loadCustomerSupport();
-                    if (entry.target === this.$refs.invoiceCoverageSection && !this.invoiceCoverageLoaded && !this.invoiceCoverageLoading) this.loadInvoiceCoverage();
-                    if (entry.target === this.$refs.adsOfferAnalyticsSection && !this.adsOfferAnalyticsLoaded && !this.adsOfferAnalyticsLoading) this.loadAdsOfferAnalytics();
-                    if (entry.target === this.$refs.refundTimelineSection && !this.refundTimelineLoaded && !this.refundTimelineLoading) this.loadRefundTimeline();
-                    if (entry.target === this.$refs.productsSection && !this.productsLoaded && !this.productsLoading) this.loadProducts();
-                    if (entry.target === this.$refs.competitionSection && !this.competitionLoaded && !this.competitionLoading) this.loadCompetition();
-                    if (entry.target === this.$refs.offerPublicationHistorySection && !this.offerPublicationHistoryLoaded && !this.offerPublicationHistoryLoading) this.loadOfferPublicationHistory();
-                });
+                for (const entry of entries.filter((item) => item.isIntersecting)) {
+                    const name = names.find((key) => this.$refs[key + 'Section'] === entry.target);
+                    if (!this[name + 'Loaded'] && !this[name + 'Loading']) this.loadSection(name);
+                }
             }, { threshold: 0.2 });
-
-            observer.observe(this.$refs.returnsSection);
-            observer.observe(this.$refs.logisticsSection);
-            observer.observe(this.$refs.orderFunnelSection);
-            observer.observe(this.$refs.shipmentErrorsSection);
-            observer.observe(this.$refs.customerSupportSection);
-            observer.observe(this.$refs.invoiceCoverageSection);
-            observer.observe(this.$refs.adsOfferAnalyticsSection);
-            observer.observe(this.$refs.refundTimelineSection);
-            observer.observe(this.$refs.productsSection);
-            observer.observe(this.$refs.competitionSection);
-            observer.observe(this.$refs.offerPublicationHistorySection);
+            names.forEach((name) => observer.observe(this.$refs[name + 'Section']));
         },
 
-        async loadReturns() {
-            this.returnsLoading = true;
-            this.returnsError = null;
-            try {
-                const q = this.buildQuery();
-                const r = await fetch('/api/stats/returns?' + q);
-                if (!r.ok) throw new Error('HTTP ' + r.status);
-                const payload = await r.json();
-                this.returnsData = payload.data;
-                this.returnsLoaded = true;
-            } catch(e) {
-                this.returnsError = e.message || 'nieznany błąd';
-            } finally {
-                this.returnsLoading = false;
+        async fetchStats(endpoint) {
+            const response = await fetch(`/api/stats/${endpoint}?${this.buildQuery()}`);
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || !payload.ok) {
+                throw new Error(payload.errors?.[0]?.message || 'HTTP ' + response.status);
             }
+            return payload;
         },
 
-        async loadLogistics() {
-            this.logisticsLoading = true;
-            this.logisticsError = null;
+        async loadSection(name) {
+            // adsOfferAnalytics -> /api/stats/ads-offer-analytics
+            const endpoint = name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
+            const request = (latestRequest[name] || 0) + 1;
+            latestRequest[name] = request;
+            this[name + 'Loading'] = true;
+            this[name + 'Error'] = null;
             try {
-                const q = this.buildQuery();
-                const r = await fetch('/api/stats/logistics?' + q);
-                if (!r.ok) throw new Error('HTTP ' + r.status);
-                const payload = await r.json();
-                this.logisticsData = payload.data;
-                this.logisticsLoaded = true;
-            } catch(e) {
-                this.logisticsError = e.message || 'nieznany błąd';
+                const payload = await this.fetchStats(endpoint);
+                if (latestRequest[name] !== request) return;  // jest juz nowsze zapytanie
+                this[name + 'Data'] = payload.data || SECTIONS[name];
+                this[name + 'Loaded'] = true;
+            } catch (e) {
+                if (latestRequest[name] === request) this[name + 'Error'] = e.message || 'nieznany błąd';
             } finally {
-                this.logisticsLoading = false;
-            }
-        },
-
-        async loadProducts() {
-            this.productsLoading = true;
-            this.productsError = null;
-            try {
-                const q = this.buildQuery();
-                const r = await fetch('/api/stats/products?' + q);
-                if (!r.ok) throw new Error('HTTP ' + r.status);
-                const payload = await r.json();
-                this.productsData = payload.data;
-                this.productsLoaded = true;
-            } catch(e) {
-                this.productsError = e.message || 'nieznany błąd';
-            } finally {
-                this.productsLoading = false;
-            }
-        },
-
-        async loadCompetition() {
-            this.competitionLoading = true;
-            this.competitionError = null;
-            try {
-                const q = this.buildQuery();
-                const r = await fetch('/api/stats/competition?' + q);
-                if (!r.ok) throw new Error('HTTP ' + r.status);
-                const payload = await r.json();
-                this.competitionData = payload.data;
-                this.competitionLoaded = true;
-            } catch(e) {
-                this.competitionError = e.message || 'nieznany błąd';
-            } finally {
-                this.competitionLoading = false;
+                if (latestRequest[name] === request) this[name + 'Loading'] = false;
             }
         },
 
@@ -1567,132 +1457,6 @@ function statsDashboard() {
                 this.telemetryRows = rows.slice(0, 8);
             } catch(e) {
                 // telemetria niekrytyczna - ignorujemy blad
-            }
-        },
-
-        async loadOrderFunnel() {
-            try {
-                this.orderFunnelLoading = true;
-                this.orderFunnelError = null;
-                const r = await fetch('/api/stats/order-funnel?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.orderFunnelData = payload.data || { funnel: [], transitions: {}, summary: {} };
-                this.orderFunnelLoaded = true;
-            } catch (e) {
-                this.orderFunnelError = 'Nie udalo sie zaladowac funnelu zamowien: ' + (e.message || 'blad');
-            } finally {
-                this.orderFunnelLoading = false;
-            }
-        },
-
-        async loadShipmentErrors() {
-            try {
-                this.shipmentErrorsLoading = true;
-                this.shipmentErrorsError = null;
-                const r = await fetch('/api/stats/shipment-errors?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.shipmentErrorsData = payload.data || { total_errors: 0, unresolved_total: 0, by_error_type: {}, by_delivery_method: {}, summary: {} };
-                this.shipmentErrorsLoaded = true;
-            } catch (e) {
-                this.shipmentErrorsError = 'Nie udalo sie zaladowac błędów shipmentów: ' + (e.message || 'blad');
-            } finally {
-                this.shipmentErrorsLoading = false;
-            }
-        },
-
-        async loadCustomerSupport() {
-            try {
-                this.customerSupportLoading = true;
-                this.customerSupportError = null;
-                const r = await fetch('/api/stats/customer-support?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.customerSupportData = payload.data || { summary: {}, by_type: {} };
-                this.customerSupportLoaded = true;
-            } catch (e) {
-                this.customerSupportError = 'Nie udalo sie zaladowac KPI obslugi klienta: ' + (e.message || 'blad');
-            } finally {
-                this.customerSupportLoading = false;
-            }
-        },
-
-        async loadInvoiceCoverage() {
-            try {
-                this.invoiceCoverageLoading = true;
-                this.invoiceCoverageError = null;
-                const r = await fetch('/api/stats/invoice-coverage?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.invoiceCoverageData = payload.data || { summary: {}, missing_orders: [] };
-                this.invoiceCoverageLoaded = true;
-            } catch (e) {
-                this.invoiceCoverageError = 'Nie udalo sie zaladowac KPI pokrycia faktur: ' + (e.message || 'blad');
-            } finally {
-                this.invoiceCoverageLoading = false;
-            }
-        },
-
-        async loadAdsOfferAnalytics() {
-            try {
-                this.adsOfferAnalyticsLoading = true;
-                this.adsOfferAnalyticsError = null;
-                const r = await fetch('/api/stats/ads-offer-analytics?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.adsOfferAnalyticsData = payload.data || { summary: {}, top_offers: [], top_campaigns: [], availability: {} };
-                this.adsOfferAnalyticsLoaded = true;
-            } catch (e) {
-                this.adsOfferAnalyticsError = 'Nie udalo sie zaladowac analityki Ads/Offer: ' + (e.message || 'blad');
-            } finally {
-                this.adsOfferAnalyticsLoading = false;
-            }
-        },
-
-        async loadRefundTimeline() {
-            try {
-                this.refundTimelineLoading = true;
-                this.refundTimelineError = null;
-                const r = await fetch('/api/stats/refund-timeline?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.refundTimelineData = payload.data || { summary: {}, transitions: {} };
-                this.refundTimelineLoaded = true;
-            } catch (e) {
-                this.refundTimelineError = 'Nie udalo sie zaladowac KPI refund timeline: ' + (e.message || 'blad');
-            } finally {
-                this.refundTimelineLoading = false;
-            }
-        },
-
-        async loadOfferPublicationHistory() {
-            try {
-                this.offerPublicationHistoryLoading = true;
-                this.offerPublicationHistoryError = null;
-                const r = await fetch('/api/stats/offer-publication-history?' + this.buildQuery());
-                const payload = await r.json();
-                if (!payload.ok) {
-                    throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || 'Unknown error');
-                }
-                this.offerPublicationHistoryData = payload.data || { summary: {}, publication_status: {}, daily_series: [], top_changed_offers: [] };
-                this.offerPublicationHistoryLoaded = true;
-            } catch (e) {
-                this.offerPublicationHistoryError = 'Nie udalo sie zaladowac historii zmian ofert: ' + (e.message || 'blad');
-            } finally {
-                this.offerPublicationHistoryLoading = false;
             }
         },
 

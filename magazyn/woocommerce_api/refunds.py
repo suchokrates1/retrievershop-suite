@@ -3,21 +3,15 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Optional
 
+from ..domain.money import money_or
 from .client import WooClient, WooClientError
 
 logger = logging.getLogger(__name__)
 
 TWOPLACES = Decimal("0.01")
-
-
-def _to_decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
-    try:
-        return Decimal(str(value)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-    except Exception:
-        return default
 
 
 def list_order_refunds(
@@ -46,7 +40,7 @@ def create_order_refund(
         dict with success, refund_id, amount, raw, error
     """
     woo_id = str(woo_order_id).removeprefix("woo_").strip()
-    amount_dec = _to_decimal(amount)
+    amount_dec = money_or(amount)
     result: dict[str, Any] = {
         "success": False,
         "refund_id": None,

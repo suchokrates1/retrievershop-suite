@@ -7,15 +7,16 @@ from typing import Dict, Optional
 
 from sqlalchemy import exists
 
+from ..domain.order_status_query import latest_status_entry
+from ..domain.cod import is_cod
 from ..db import get_session
 from ..domain.returns import RETURN_STATUS_NOT_COLLECTED
 from ..models.invoices import CORRECTION_FULL, CORRECTION_RETURN, InvoiceCorrection
-from ..models.orders import Order, OrderStatusLog
+from ..models.orders import Order
 from ..models.returns import Return
 from .invoice_service import generate_correction_invoice
 from .order_status import add_order_status
 from .return_core import add_return_status_log
-from .return_refunds import _is_cod_order
 
 
 logger = logging.getLogger(__name__)
@@ -40,12 +41,7 @@ def promote_unclaimed_orders_to_zwrot(
             .all()
         )
         for return_record in rows:
-            latest = (
-                db.query(OrderStatusLog)
-                .filter(OrderStatusLog.order_id == return_record.order_id)
-                .order_by(OrderStatusLog.timestamp.desc(), OrderStatusLog.id.desc())
-                .first()
-            )
+            latest = latest_status_entry(db, return_record.order_id)
             if latest and latest.status == "zwrot":
                 stats["skipped"] += 1
                 continue
@@ -95,14 +91,14 @@ def process_not_collected_corrections(
             .all()
         )
         targets = [
-            (ret.id, order.order_id, _is_cod_order(order))
+            (ret.id, order.order_id, is_cod(order))
             for ret, order in rows
         ]
 
     if not targets:
         return stats
 
-    for return_id, order_id, is_cod in targets:
+    for return_id, order_id, on_delivery in targets:
         stats["processed"] += 1
         try:
             result = issue_correction(
@@ -110,7 +106,7 @@ def process_not_collected_corrections(
                 reason=NOT_COLLECTED_CORRECTION_REASON,
                 return_id=None,
                 include_delivery=True,
-                include_refund_amount=not is_cod,
+                include_refund_amount=not on_delivery,
                 is_unclaimed=True,
             )
             if result.get("already_exists"):
@@ -127,7 +123,7 @@ def process_not_collected_corrections(
 
             invoice_number = result.get("invoice_number")
             note = f"Wystawiono korekte {invoice_number}"
-            if is_cod:
+            if on_delivery:
                 note = (
                     f"{note} - brak wplaty (pobranie), bez zwrotu kasy"
                 )

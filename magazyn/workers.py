@@ -11,6 +11,8 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from .services.label_agent_loop import allegro_sync_service, report_service
+
 if TYPE_CHECKING:
     from .label_agent import LabelAgent
 
@@ -93,8 +95,9 @@ class MessagingWorker(BaseWorker):
             return
 
         access_token = self.agent.settings.ALLEGRO_ACCESS_TOKEN
-        self.agent._check_allegro_discussions(access_token)
-        self.agent._check_allegro_messages(access_token)
+        service = allegro_sync_service(self.agent)
+        service.check_discussions(access_token)
+        service.check_messages(access_token)
 
 
 class ReportWorker(BaseWorker):
@@ -104,4 +107,4 @@ class ReportWorker(BaseWorker):
         super().__init__("reports", 3600, agent)  # 1h
 
     def _run(self) -> None:
-        self.agent._send_periodic_reports()
+        report_service(self.agent).send_periodic_reports()

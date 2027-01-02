@@ -21,7 +21,7 @@ from magazyn.models.allegro import AllegroOffer
 from magazyn.models.orders import Order, OrderProduct
 from magazyn.models.products import Product, ProductSize, Sale
 from magazyn.parsing import parse_offer_title
-from magazyn.services.order_sync import match_product_to_warehouse
+from magazyn.domain.title_matching import match_product_to_warehouse
 from magazyn.settings_store import settings_store
 
 

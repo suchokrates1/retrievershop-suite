@@ -11,6 +11,7 @@ from typing import Optional
 
 from sqlalchemy import desc
 
+from ..domain.cod import is_cod, order_sale_price
 from ..domain.financial import FinancialCalculator
 from ..domain.product_codes import find_size_by_code
 from ..models.allegro import AllegroOffer
@@ -362,14 +363,7 @@ class OrderDetailBuilder:
             )
         )
         order = self.db.query(Order).filter(Order.order_id == order_id).first()
-        is_cod = bool(
-            order
-            and (
-                order.payment_method_cod
-                or "pobranie" in (order.payment_method or "").lower()
-            )
-        )
-        skip_money_refund = is_cod and active_return.status == "not_collected"
+        skip_money_refund = order is not None and is_cod(order) and active_return.status == "not_collected"
         
         return_info = {
             "id": active_return.id,
@@ -430,20 +424,8 @@ class OrderDetailBuilder:
         # Produkty
         products = self.build_products_list(order)
         
-        # Cena sprzedazy - dla pobrania (COD) uzywamy kwoty zamowienia zamiast payment_done
-        is_cod = bool(order.payment_method_cod) or (
-            order.payment_method and 'pobranie' in (order.payment_method or '').lower()
-        )
-        if is_cod:
-            products_total = sum(
-                Decimal(str(op.price_brutto or 0)) * op.quantity
-                for op in order.products
-            )
-            delivery = Decimal(str(order.delivery_price or 0))
-            sale_price = products_total + delivery
-        else:
-            sale_price = Decimal(str(order.payment_done)) if order.payment_done else Decimal("0")
-        
+        sale_price = order_sale_price(order)
+
         # Koszt pakowania
         try:
             packaging_cost = Decimal(str(settings_store.get("PACKAGING_COST") or "0.16"))

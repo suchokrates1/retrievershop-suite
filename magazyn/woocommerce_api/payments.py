@@ -6,6 +6,7 @@ import logging
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
+from ..domain.money import decimal_or
 from ..settings_store import settings_store
 from .client import WooClient, WooClientError
 
@@ -20,18 +21,11 @@ DEFAULT_P24_PCT = Decimal("1.90")
 DEFAULT_P24_FIXED = Decimal("1.00")
 
 
-def _to_decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
-    try:
-        return Decimal(str(value))
-    except Exception:
-        return default
-
-
 def _settings_decimal(key: str, default: Decimal) -> Decimal:
     raw = settings_store.get(key)
     if raw is None or raw == "":
         return default
-    return _to_decimal(raw, default)
+    return decimal_or(raw, default)
 
 
 def classify_woo_payment_method(payment_method: Optional[str]) -> str:
@@ -88,7 +82,7 @@ def estimate_woo_payment_fee(
 
 def _minor_units_to_pln(value: Any) -> Decimal:
     """WooPayments raportuje kwoty w najmniejszych jednostkach (grosze)."""
-    amount = _to_decimal(value)
+    amount = decimal_or(value)
     # Heurystyka: wartości całkowite >= 1 traktujemy jako grosze;
     # ułamki już w PLN (na wypadek zmiany API).
     if amount == amount.to_integral_value() and abs(amount) >= 1:

@@ -8,6 +8,7 @@ from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Callable, Dict, Optional
 
+from .return_core import add_return_status_log
 from ..db import TWOPLACES, get_session
 from ..domain.offer_mapping import is_confirmed
 from ..domain.product_codes import find_size_by_code
@@ -22,7 +23,7 @@ from ..domain.stock_locks import lock_sizes
 from ..models.allegro import AllegroOffer
 from ..models.orders import Order, OrderProduct
 from ..models.products import ProductSize, Sale
-from ..models.returns import Return, ReturnStatusLog
+from ..models.returns import Return
 from ..notifications import send_messenger
 
 logger = logging.getLogger(__name__)
@@ -39,10 +40,6 @@ def _predates_linked_sales(db, order_id: Optional[str]) -> bool:
     return order is None or (
         order.created_at is not None and order.created_at < SALES_LINKED_SINCE
     )
-
-
-def _add_return_status_log(db, return_id: int, status: str, notes: str = None) -> None:
-    db.add(ReturnStatusLog(return_id=return_id, status=status, notes=notes))
 
 
 def _offer_id_from_return_item(item: dict) -> Optional[str]:
@@ -239,7 +236,7 @@ def restore_stock_for_return(
             RETURN_STATUS_IN_TRANSIT,
         ]:
             return_record.status = RETURN_STATUS_DELIVERED
-            _add_return_status_log(
+            add_return_status_log(
                 db,
                 return_record.id,
                 RETURN_STATUS_DELIVERED,
@@ -302,7 +299,7 @@ def restore_stock_for_return(
                 return False
 
             return_record.stock_restored = True
-            _add_return_status_log(
+            add_return_status_log(
                 db,
                 return_record.id,
                 return_record.status,

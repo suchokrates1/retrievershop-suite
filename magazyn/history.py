@@ -11,8 +11,8 @@ bp = Blueprint("history", __name__)
 @bp.route("/history")
 @login_required
 def print_history():
-    printed = label_agent.load_printed_orders()
-    queue = label_agent.load_queue()
+    printed = label_agent.storage.load_printed_orders()
+    queue = label_agent.storage.load_queue()
     return render_template("history.html", printed=printed, queue=queue)
 
 

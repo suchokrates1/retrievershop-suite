@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import Any
 
+from ..domain.cod import order_sale_price
 from ..db import get_session
 from ..repositories.order_repository import OrderRepository
 from .order_presentation import _get_status_display, _unix_to_datetime
@@ -67,18 +67,7 @@ def build_orders_list_context(args: Any) -> dict[str, Any]:
                     "refund_processed": active_return.refund_processed,
                 }
 
-            is_cod = bool(order.payment_method_cod) or (
-                "pobranie" in (order.payment_method or "").lower()
-            )
-            if is_cod:
-                products_total = sum(
-                    Decimal(str(product.price_brutto or 0)) * product.quantity
-                    for product in products
-                )
-                delivery = Decimal(str(order.delivery_price or 0))
-                sale_price = float(products_total + delivery)
-            else:
-                sale_price = float(order.payment_done) if order.payment_done else None
+            sale_price = float(order_sale_price(order, products)) or None
 
             orders_data.append(
                 {

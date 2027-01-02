@@ -11,7 +11,7 @@ from magazyn.models.orders import Order, OrderProduct
 from magazyn.models.products import Product, ProductSize, Sale
 from magazyn.models.returns import Return
 from magazyn.parsing import parse_product_info
-from magazyn.services.order_sync import match_product_to_warehouse
+from magazyn.domain.title_matching import match_product_to_warehouse
 from magazyn.services.return_stock import restore_stock_for_return
 
 BELT = "Pas samochodowy dla psa Truelove Premium"

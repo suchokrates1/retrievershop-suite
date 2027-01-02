@@ -49,12 +49,7 @@ def test_get_order_packages_routes_woo_to_shipx():
         "magazyn.services.label_agent_integrations.get_woo_inpost_packages",
         return_value=[{"shipment_id": "1"}],
     ) as woo_fn:
-        result = get_order_packages(
-            agent,
-            "woo_3415",
-            get_shipment_details=MagicMock(),
-            create_allegro_shipment=MagicMock(),
-        )
+        result = get_order_packages(agent, "woo_3415")
     assert result == [{"shipment_id": "1"}]
     woo_fn.assert_called_once_with(agent, "woo_3415")
 
@@ -70,8 +65,9 @@ def test_woo_inpost_persists_shipment_id_before_label_wait():
     agent = SimpleNamespace(
         logger=MagicMock(),
         last_order_data={"order_id": "woo_1", "customer": "X"},
-        _load_state_value=lambda key: None,
-        _save_state_value=lambda key, value: saved.__setitem__(key, value),
+        storage=SimpleNamespace(
+            load_state_value=lambda key: None, save_state_value=saved.__setitem__
+        ),
     )
 
     def _fake_create(order_data, *, on_shipment_created=None, shipment_id=None):

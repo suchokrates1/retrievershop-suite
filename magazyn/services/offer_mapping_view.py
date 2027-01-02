@@ -11,7 +11,7 @@ from ..domain.product_codes import add_code, clean_code, find_size_by_code
 from ..models.allegro import AllegroOffer
 from ..models.orders import Order, OrderProduct
 from ..models.products import ProductSize, Sale
-from .order_status import latest_statuses_map
+from ..domain.order_status_query import latest_statuses_map
 
 STATUS_ORDER = (
     offer_mapping.STATUS_CONFLICT,

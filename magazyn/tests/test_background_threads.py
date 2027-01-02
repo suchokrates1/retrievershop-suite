@@ -135,8 +135,14 @@ def test_ads_sync_date_is_kept_in_database(app):
 
 
 @pytest.mark.parametrize("kind", ["weekly", "monthly"])
-def test_periodic_report_is_not_repeated_after_restart(kind):
+def test_periodic_report_is_not_repeated_after_restart(kind, monkeypatch):
     from magazyn.services.print_agent_reports import PrintAgentReportService
+
+    monkeypatch.setattr(
+        PrintAgentReportService,
+        "get_period_summary",
+        lambda *args, **kwargs: {"products_sold": 1, "total_revenue": 1, "real_profit": 1},
+    )
 
     state, sent = {}, []
     config = print_agent_runtime.agent.config.with_updates(
@@ -147,9 +153,6 @@ def test_periodic_report_is_not_repeated_after_restart(kind):
             logger=logging.getLogger("t"),
             config_provider=lambda: config,
             send_report=lambda *args, **kwargs: sent.append(args),
-            summary_provider=lambda *args, **kwargs: {
-                "products_sold": 1, "total_revenue": 1, "real_profit": 1,
-            },
             load_state=state.get,
             save_state=state.__setitem__,
             now=lambda *_a: datetime(2026, 6, 1, 12, 0),

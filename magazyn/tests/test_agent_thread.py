@@ -3,11 +3,12 @@ import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import magazyn.label_agent as label_agent_module
 from magazyn.config import settings
 from magazyn.label_agent import LabelAgent
 from magazyn.metrics import PRINT_AGENT_DOWNTIME_SECONDS, PRINT_AGENT_RETRIES_TOTAL
 from magazyn.services.print_agent_errors import ApiError, PrintError, ShipmentExpiredError
+from magazyn.allegro_api import shipment_management
+from magazyn.services import label_agent_integrations as integrations, print_agent_lifecycle
 import magazyn.services.print_agent_runtime as print_agent_runtime
 
 
@@ -25,12 +26,12 @@ def test_stop_agent_thread_stops(monkeypatch):
     agent = print_agent_runtime.agent
     started = threading.Event()
 
-    def loop():
+    def loop(_agent):
         started.set()
         while not agent._stop_event.is_set():
             time.sleep(0.01)
 
-    monkeypatch.setattr(agent, "_agent_loop", loop)
+    monkeypatch.setattr(print_agent_lifecycle, "agent_loop", loop)
     agent.start_agent_thread()
     assert started.wait(1)
     assert agent._agent_thread.is_alive()
@@ -40,19 +41,19 @@ def test_stop_agent_thread_stops(monkeypatch):
 
 def test_start_agent_thread_cleans_orphaned_lock(tmp_path, monkeypatch):
     agent = _make_agent(tmp_path)
-    agent.ensure_db()
+    agent.storage.ensure_db()
     lock_path = Path(agent.config.lock_file)
-    heartbeat_path = Path(agent._heartbeat_path)
+    heartbeat_path = Path(agent._heartbeat_lock.heartbeat_path)
     lock_path.write_text("")
     stale = datetime.now() - timedelta(minutes=10)
     heartbeat_path.write_text(stale.isoformat())
     started = threading.Event()
 
-    def loop():
+    def loop(_agent):
         started.set()
         agent._stop_event.wait(0.05)
 
-    monkeypatch.setattr(agent, "_agent_loop", loop)
+    monkeypatch.setattr(print_agent_lifecycle, "agent_loop", loop)
     try:
         assert agent.start_agent_thread()
         assert started.wait(1)
@@ -145,7 +146,7 @@ def test_recreate_shipment_and_get_label(tmp_path, monkeypatch):
 
     cancel_called = []
     monkeypatch.setattr(
-        label_agent_module, "cancel_shipment",
+        shipment_management, "cancel_shipment",
         lambda sid: cancel_called.append(sid),
     )
 
@@ -153,19 +154,19 @@ def test_recreate_shipment_and_get_label(tmp_path, monkeypatch):
         {"shipment_id": "new-ship-123", "waybill": "WAY123", "carrier_id": "INPOST"}
     ]
     monkeypatch.setattr(
-        agent, "_create_allegro_shipment",
-        lambda oid, cfid: new_packages,
+        integrations, "create_allegro_shipment",
+        lambda agent, oid, cfid: new_packages,
     )
 
     monkeypatch.setattr(
-        agent, "get_label",
-        lambda cc, pid: ("base64data", "pdf"),
+        integrations, "get_label",
+        lambda agent, cc, pid: ("base64data", "pdf"),
     )
 
     package_ids = ["old-ship-expired"]
     tracking_numbers = []
 
-    label_data, ext = agent._recreate_shipment_and_get_label(
+    label_data, ext = integrations.label_service(agent).recreate_shipment_and_get_label(
         "allegro_test-uuid", "old-ship-expired", "INPOST",
         package_ids, tracking_numbers,
     )

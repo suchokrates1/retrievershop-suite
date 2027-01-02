@@ -33,6 +33,7 @@ from .settings_store import settings_store
 from .services.login_limit import count_failed_login, login_blocked
 from .services.app_runtime import start_print_agent_runtime
 from .services.print_agent_config import ConfigError
+from .services.label_agent_integrations import print_test_page
 from .services.print_agent_runtime import agent as label_agent
 from .services.settings_page import build_settings_context, update_settings_from_form
 
@@ -357,7 +358,7 @@ def test_print():
         return _redirect_disabled_test_route()
     message = None
     if request.method == "POST":
-        success = label_agent.print_test_page()
+        success = print_test_page(label_agent)
         message = (
             "Testowy wydruk wysłany." if success else "Błąd testowego wydruku."
         )
@@ -372,7 +373,7 @@ def test_message():
     msg = None
     if request.method == "POST":
         if label_agent.last_order_data:
-            label_agent.send_messenger_message(label_agent.last_order_data)
+            label_agent.notifier.send_messenger_message(label_agent.last_order_data)
             msg = "Testowa wiadomosc zostala wyslana."
         else:
             msg = "Brak danych ostatniego zamowienia."

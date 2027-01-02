@@ -73,9 +73,9 @@ def test_mark_and_load_printed(tmp_path, monkeypatch):
     db = tmp_path / "test.db"
     agent.config = agent.config.with_updates(db_file=str(db))
     agent._configure_db_engine()
-    agent.ensure_db()
-    agent.mark_as_printed("abc", {"name": "P", "color": "C", "size": "S"})
-    orders = agent.load_printed_orders()
+    agent.storage.ensure_db()
+    agent.storage.mark_as_printed("abc", {"name": "P", "color": "C", "size": "S"})
+    orders = agent.storage.load_printed_orders()
     assert any(o["order_id"] == "abc" for o in orders)
     assert orders[0]["last_order_data"]["name"] == "P"
 
@@ -86,7 +86,7 @@ def test_mark_as_printed_deduplicates(tmp_path, monkeypatch):
     db = tmp_path / "test_dupes.db"
     agent.config = agent.config.with_updates(db_file=str(db))
     agent._configure_db_engine()
-    agent.ensure_db()
+    agent.storage.ensure_db()
 
     import datetime as dt
 
@@ -99,15 +99,15 @@ def test_mark_as_printed_deduplicates(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bl, "datetime", DummyDateTime)
 
-    agent.mark_as_printed("xyz")
-    first = {o["order_id"]: o["printed_at"] for o in agent.load_printed_orders()}[
+    agent.storage.mark_as_printed("xyz")
+    first = {o["order_id"]: o["printed_at"] for o in agent.storage.load_printed_orders()}[
         "xyz"
     ]
 
     DummyDateTime.ts = dt.datetime.fromisoformat("2024-02-02T00:00:00")
-    agent.mark_as_printed("xyz")
+    agent.storage.mark_as_printed("xyz")
     second = {
-        o["order_id"]: o["printed_at"] for o in agent.load_printed_orders()
+        o["order_id"]: o["printed_at"] for o in agent.storage.load_printed_orders()
     }["xyz"]
 
     assert first == second
@@ -119,7 +119,7 @@ def test_load_printed_orders_sorted(tmp_path, monkeypatch):
     db = tmp_path / "sorted.db"
     agent.config = agent.config.with_updates(db_file=str(db))
     agent._configure_db_engine()
-    agent.ensure_db()
+    agent.storage.ensure_db()
 
     import datetime as dt
 
@@ -132,11 +132,11 @@ def test_load_printed_orders_sorted(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bl, "datetime", DummyDateTime)
 
-    agent.mark_as_printed("1")
+    agent.storage.mark_as_printed("1")
     DummyDateTime.ts = dt.datetime.fromisoformat("2023-01-02T00:00:00")
-    agent.mark_as_printed("2")
+    agent.storage.mark_as_printed("2")
 
-    orders = agent.load_printed_orders()
+    orders = agent.storage.load_printed_orders()
     ids = [o["order_id"] for o in orders]
     assert ids == ["2", "1"]
 
@@ -158,7 +158,7 @@ def test_load_queue_handles_corrupted_json(tmp_path, monkeypatch):
     db = tmp_path / "queue_bad.db"
     agent.config = agent.config.with_updates(db_file=str(db))
     agent._configure_db_engine()
-    agent.ensure_db()
+    agent.storage.ensure_db()
     conn = sqlite_connect(db)
     cur = conn.cursor()
     cur.execute(
@@ -167,7 +167,7 @@ def test_load_queue_handles_corrupted_json(tmp_path, monkeypatch):
     )
     conn.commit()
     conn.close()
-    items = agent.load_queue()
+    items = agent.storage.load_queue()
     assert items[0]["last_order_data"] == {}
     assert items[0]["status"] == "queued"
 
@@ -178,7 +178,7 @@ def test_ensure_db_migrates_wrong_name(tmp_path, monkeypatch):
     db = tmp_path / "mig.db"
     agent.config = agent.config.with_updates(db_file=str(db))
     agent._configure_db_engine()
-    agent.ensure_db()
+    agent.storage.ensure_db()
     conn = sqlite_connect(db)
     cur = conn.cursor()
     bad = {
@@ -192,8 +192,8 @@ def test_ensure_db_migrates_wrong_name(tmp_path, monkeypatch):
     )
     conn.commit()
     conn.close()
-    agent.ensure_db()
-    orders = agent.load_printed_orders()
+    agent.storage.ensure_db()
+    orders = agent.storage.load_printed_orders()
     data = orders[0]["last_order_data"]
     assert data["name"] == "Widget Blue"
     assert data.get("color", "") == ""
