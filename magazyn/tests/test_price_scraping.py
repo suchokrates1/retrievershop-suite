@@ -140,7 +140,6 @@ def test_parse_competitor_articles_parses_condition_and_url():
             "text": "Powystawowy\nod\nSuper Sprzedawcy\nWhatsUpDog\n119,99 zł\n119,99 zł z dostawą\nSmart!\ndostawa jutro",
         }
     ],
-        competitor_prices_are_net=False,
     )
 
     assert len(offers) == 1
@@ -218,28 +217,97 @@ def test_parse_competitor_articles_converts_when_dialog_shows_net_prices():
             "text": "od\nSellerY\n169,11 zł\n169,11 zł z dostawą\ndostawa jutro",
         }],
         dialog_shows_net_prices=True,
-        competitor_prices_are_net=False,
     )
     assert len(offers) == 1
     assert offers[0].price == gross_from_net(169.11)
 
 
-def test_parse_competitor_articles_converts_on_business_session_flag():
-    from magazyn.services.allegro_price_scraper.parser import gross_from_net, parse_competitor_articles
+def test_parse_competitor_articles_keeps_price_without_vat_label():
+    """Regresja raportow #373-#375: brak dopisku = zwykly widok brutto, bez doliczania VAT."""
+    from magazyn.services.allegro_price_scraper.parser import parse_competitor_articles
 
-    offers = parse_competitor_articles(
-        [{
-            "index": 0,
-            "offerId": "333",
-            "ariaPrice": "187,80",
-            "ariaPriceLabel": "aktualna cena 187,80 zł",
-            "text": "od\niamron\n187,80 zł\n187,80 zł z dostawą\ndostawa jutro",
-        }],
-        competitor_prices_are_net=True,
-    )
+    offers = parse_competitor_articles([{
+        "index": 0,
+        "offerId": "333",
+        "ariaPrice": "300,00",
+        "ariaPriceLabel": "300,00 zł aktualna cena",
+        "text": (
+            "Firma\n\nod\nSuper Sprzedawcy\n\n|\n\niamron\n\nStan Nowy\n\n"
+            "300,00\xa0zł\n\n1 Smart! Moneta\n\n310,49\xa0zł z dostawą\n\ndostawa we wtorek"
+        ),
+    }])
     assert len(offers) == 1
-    assert offers[0].price == gross_from_net(187.80)
-    assert offers[0].price == 230.99
+    assert offers[0].seller == "iamron"
+    assert offers[0].price == 300.00
+    assert offers[0].price_with_delivery == 310.49
+
+
+def _dialog_offer(price, offer_id="1", is_mine=True):
+    from magazyn.services.allegro_price_scraper.models import CompetitorOffer
+
+    return CompetitorOffer(
+        seller="Retriever_Shop" if is_mine else "iamron",
+        price=price,
+        price_with_delivery=price,
+        is_mine=is_mine,
+        offer_id=offer_id,
+    )
+
+
+def test_find_vat_mismatch():
+    from magazyn.services.allegro_price_scraper.parser import find_vat_mismatch
+
+    assert "netto" in find_vat_mismatch([_dialog_offer(242.28)], "1", 298.0)
+    assert "podwojnym" in find_vat_mismatch([_dialog_offer(366.54)], "1", 298.0)
+    assert find_vat_mismatch([_dialog_offer(298.0)], "1", 298.0) is None
+    # zwykla promocja to nie blad VAT
+    assert find_vat_mismatch([_dialog_offer(250.0)], "1", 298.0) is None
+    # inna nasza oferta i konkurent nie sluza do kalibracji
+    assert find_vat_mismatch([_dialog_offer(242.28, "2")], "1", 298.0) is None
+    assert find_vat_mismatch([_dialog_offer(242.28, "1", False)], "1", 298.0) is None
+    assert find_vat_mismatch([_dialog_offer(242.28)], "1", None) is None
+
+
+def test_check_offer_price_reports_error_on_vat_mismatch(monkeypatch):
+    from magazyn.services.allegro_price_scraper import checker as checker_mod
+
+    class _Connection:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *args):
+            return False
+
+    async def fake_call(*args, **kwargs):
+        return {}
+
+    async def fake_open(*args, **kwargs):
+        return True
+
+    offers = [_dialog_offer(242.28), _dialog_offer(243.90, "2", False)]
+
+    async def fake_poll(*args):
+        return offers, {"articleCount": 2}, False
+
+    monkeypatch.setattr(
+        checker_mod, "create_isolated_page_target", lambda *a: {"id": "t", "webSocketDebuggerUrl": "ws://x"}
+    )
+    monkeypatch.setattr(checker_mod, "close_page_target", lambda *a: None)
+    monkeypatch.setattr(checker_mod.websockets, "connect", lambda *a, **k: _Connection())
+    monkeypatch.setattr(checker_mod, "cdp_call", fake_call)
+    monkeypatch.setattr(checker_mod, "_open_offer_page", fake_open)
+    monkeypatch.setattr(checker_mod, "_poll_dialog_offers", fake_poll)
+    monkeypatch.setattr(checker_mod, "get_excluded_sellers", lambda: set())
+
+    bad = asyncio.run(checker_mod.check_offer_price("1", my_price=298.0))
+    assert not bad.success
+    assert "netto" in bad.error
+    assert bad.cheapest_competitor is None
+
+    offers[:] = [_dialog_offer(298.0), _dialog_offer(300.0, "2", False)]
+    good = asyncio.run(checker_mod.check_offer_price("1", my_price=298.0))
+    assert good.success
+    assert good.cheapest_competitor.price == 300.0
 
 
 def test_parse_competitor_articles_uses_explicit_vat_gross():
@@ -258,7 +326,6 @@ def test_parse_competitor_articles_uses_explicit_vat_gross():
                 "241,49 zł z dostawą z VAT\ndostawa w sobotę"
             ),
         }],
-        competitor_prices_are_net=True,
     )
     assert len(offers) == 1
     # 187,80 x 1.23 = 230.99, ale Allegro podaje 231,00 -> bierzemy jawne brutto
@@ -281,7 +348,6 @@ def test_parse_competitor_articles_handles_bez_vat_seller():
                 "219,99 zł bez VAT\ndarmowa dostawa\ndostawa jutro"
             ),
         }],
-        competitor_prices_are_net=True,
     )
     assert len(offers) == 1
     assert offers[0].price == 219.99  # nie 270,59

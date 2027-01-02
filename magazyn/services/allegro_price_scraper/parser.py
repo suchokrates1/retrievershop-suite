@@ -7,7 +7,7 @@ import re
 import urllib.parse
 from typing import Any
 
-from .config import MY_SELLER, COMPETITOR_PRICES_ARE_NET, STANDARD_VAT_RATE
+from .config import MY_SELLER, STANDARD_VAT_RATE
 from .delivery import parse_delivery_days
 from .models import CompetitorOffer
 
@@ -79,6 +79,35 @@ def gross_from_net(net_price: float, vat_rate: float = STANDARD_VAT_RATE) -> flo
     return round(net_price * (1.0 + vat_rate), 2)
 
 
+def find_vat_mismatch(
+    offers: list[CompetitorOffer],
+    offer_id: str,
+    known_price: float | None,
+) -> str | None:
+    """Porownuje cene naszej oferty w dialogu z cena z API (brutto).
+
+    Roznica rowna dokladnie stawce VAT oznacza, ze zle rozpoznalismy netto/brutto,
+    wiec ceny konkurencji z tego dialogu tez sa bledne. Inne roznice (np. promocja)
+    sa ignorowane. Zwraca opis bledu albo None.
+    """
+    if not known_price:
+        return None
+
+    for offer in offers:
+        if not offer.is_mine or str(offer.offer_id or "") != str(offer_id):
+            continue
+        for expected, kind in (
+            (known_price / (1.0 + STANDARD_VAT_RATE), "netto"),
+            (known_price * (1.0 + STANDARD_VAT_RATE), "z podwojnym VAT"),
+        ):
+            if abs(offer.price - expected) <= 0.02:
+                return (
+                    f"Ceny w dialogu wygladaja na {kind}: nasza oferta "
+                    f"{offer.price:.2f} zl zamiast {known_price:.2f} zl"
+                )
+    return None
+
+
 _VAT_GROSS_RE = re.compile(
     r"([\d\s\u00a0\u202f]+,\d{2})\s*z[łl]\s*z\s*\d{1,2}\s*%\s*VAT", re.IGNORECASE
 )
@@ -109,6 +138,7 @@ def resolve_gross_prices(
     Allegro na koncie firmowym pokazuje obok ceny netto dokladne brutto:
     ``231,00 zl z 23% VAT`` (jawny VAT) albo ``219,99 zl bez VAT`` (sprzedawca
     zwolniony -> brutto == netto). Korzystamy z tego zamiast slepego x1.23.
+    Brak jakiegokolwiek dopisku oznacza zwykly widok z cenami brutto.
 
     Zwraca (brutto, brutto_z_dostawa, zrodlo).
     """
@@ -173,14 +203,10 @@ def parse_competitor_articles(
     articles: list[dict[str, Any]],
     product_title: str = "",
     dialog_shows_net_prices: bool = False,
-    competitor_prices_are_net: bool | None = None,
 ) -> list[CompetitorOffer]:
     """Parsuje surowe artykuly z dialogu na oferty konkurencji."""
     if not articles:
         return []
-
-    if competitor_prices_are_net is None:
-        competitor_prices_are_net = COMPETITOR_PRICES_ARE_NET
 
     offers = []
     for article in articles:
@@ -245,8 +271,7 @@ def parse_competitor_articles(
             continue
 
         assume_net = (
-            competitor_prices_are_net
-            or dialog_shows_net_prices
+            dialog_shows_net_prices
             or is_net_price_article(text, aria_price_label)
         )
         if assume_net and "brutto" in (aria_price_label or "").lower():

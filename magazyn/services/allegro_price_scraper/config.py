@@ -14,12 +14,6 @@ MY_SELLER = "Retriever_Shop"
 MAX_DELIVERY_DAYS = 3
 # Standardowa stawka VAT dla konwersji cen netto (konto firmowe Allegro) -> brutto.
 STANDARD_VAT_RATE = float(os.environ.get("ALLEGRO_VAT_RATE", "0.23"))
-# Chromium wspoldzielony z Ads = konto firmowe; ceny w dialogu sa netto (czesto bez slowa "netto" w DOM).
-COMPETITOR_PRICES_ARE_NET = os.environ.get("ALLEGRO_COMPETITOR_PRICES_ARE_NET", "true").lower() in {
-    "1",
-    "true",
-    "yes",
-}
 # Przy bloku / braku dialogu: Google -> allegro.pl -> oferta (ludzka sciezka w CDP).
 ENABLE_GOOGLE_WARMUP = os.environ.get("ALLEGRO_ENABLE_GOOGLE_WARMUP", "true").lower() in {
     "1",

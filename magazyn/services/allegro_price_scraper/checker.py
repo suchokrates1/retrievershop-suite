@@ -35,7 +35,7 @@ from .config import (
 )
 from .db import get_excluded_sellers
 from .models import CompetitorOffer, PriceCheckResult
-from .parser import build_offer_url, filter_competitor_offers, parse_competitor_articles
+from .parser import build_offer_url, filter_competitor_offers, find_vat_mismatch, parse_competitor_articles
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +154,12 @@ async def check_offer_price(
                     f"(container={payload.get('containerSource') or 'brak'}, "
                     f"raw_articles={payload.get('articleCount', 0)})"
                 )
+                return result
+
+            vat_mismatch = find_vat_mismatch(all_offers, offer_id, my_price)
+            if vat_mismatch:
+                logger.warning("Oferta %s: %s", offer_id, vat_mismatch)
+                result.error = vat_mismatch
                 return result
 
             result.our_other_offers = [offer for offer in all_offers if offer.is_mine]

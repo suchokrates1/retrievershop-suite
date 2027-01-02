@@ -47,7 +47,6 @@ services:
       - CUPS_SERVER=/var/run/cups/cups.sock
       - CDP_HOST=192.168.31.5
       - CDP_PORT=9223
-      - ALLEGRO_COMPETITOR_PRICES_ARE_NET=true
       - TZ=Europe/Warsaw
       # Awaryjny wylacznik workerow tla / print agenta (patrz magazyn/factory.py,
       # magazyn/gunicorn.conf.py). Ustaw DISABLE_SCHEDULERS=1 w .env np. przy
