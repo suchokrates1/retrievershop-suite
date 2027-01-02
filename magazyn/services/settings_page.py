@@ -55,6 +55,8 @@ SETTINGS_GROUPS = {
     "WFIRMA_SECRET_KEY": ("wFirma", "bi-receipt"),
     "WFIRMA_APP_KEY": ("wFirma", "bi-receipt"),
     "WFIRMA_COMPANY_ID": ("wFirma", "bi-receipt"),
+    "KSEF_TOKEN": ("KSeF", "bi-receipt"),
+    "KSEF_NIP": ("KSeF", "bi-receipt"),
     "PRINTER_NAME": ("Drukowanie", "bi-printer"),
     "CUPS_SERVER": ("Drukowanie", "bi-printer"),
     "CUPS_PORT": ("Drukowanie", "bi-printer"),

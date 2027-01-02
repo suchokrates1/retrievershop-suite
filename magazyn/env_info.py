@@ -133,6 +133,14 @@ ENV_INFO = {
         "ID firmy wFirma",
         "Identyfikator firmy w systemie wFirma",
     ),
+    "KSEF_TOKEN": (
+        "Token KSeF",
+        "Token z KSeF z prawem do odczytu faktur (InvoiceRead), do pobierania dostaw",
+    ),
+    "KSEF_NIP": (
+        "NIP firmy w KSeF",
+        "NIP, na który dostawcy wystawiają faktury",
+    ),
     "ALLEGRO_AUTORESPONDER_ENABLED": (
         "Autoresponder Allegro",
         "Wlacz automatyczne odpowiedzi na wiadomosci Allegro (1 = wlaczony)",

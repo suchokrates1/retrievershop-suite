@@ -39,7 +39,7 @@ from .forms import AddItemForm, ProductEditForm
 from .auth import login_required
 from .constants import ALL_SIZES
 from .services.invoice_confirm import confirm_invoice_submission
-from .services.invoice_matching import match_invoice_rows
+from .services.invoice_review import render_review, start_review
 from .services.product_detail import (
     build_product_detail_context,
     build_product_history_payload,
@@ -354,32 +354,17 @@ def import_invoice():
                 else:
                     raise ValueError("Nieobsługiwany format pliku")
 
-                rows, _ = match_invoice_rows(df.to_dict(orient="records"))
-                session["invoice_rows"] = rows
-                session["invoice_number"] = invoice_number
-                session["invoice_supplier"] = supplier
-                session["invoice_delivery_date"] = delivery_date
-                session["invoice_pdf"] = pdf_path
-                return _review_invoice()
+                start_review(
+                    df.to_dict(orient="records"), invoice_number, supplier, delivery_date,
+                    pdf_path=pdf_path, other_lines=df.attrs.get("other_lines"),
+                )
+                return render_review()
             except Exception as exc:
                 logger.exception("Blad podczas importu faktury")
                 flash(f"Błąd podczas importu faktury: {exc}", "error")
                 return redirect(url_for("products.items"))
         return redirect(url_for("products.items"))
     return render_template("import_invoice.html")
-
-
-def _review_invoice():
-    """Ekran zatwierdzania faktury z biezacej sesji."""
-    rows, product_sizes = match_invoice_rows(session["invoice_rows"])
-    return render_template(
-        "review_invoice.html",
-        rows=rows,
-        invoice_number=session.get("invoice_number"),
-        supplier=session.get("invoice_supplier"),
-        pdf_url=url_for("products.invoice_pdf") if session.get("invoice_pdf") else None,
-        product_sizes=product_sizes,
-    )
 
 
 @bp.route("/invoice_pdf")
@@ -395,7 +380,7 @@ def invoice_pdf():
 @login_required
 def confirm_invoice():
     if not confirm_invoice_submission(request.form):
-        return _review_invoice()
+        return render_review()
     return redirect(url_for("products.items"))
 
 

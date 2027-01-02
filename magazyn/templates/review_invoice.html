@@ -75,7 +75,26 @@
     <iframe src="{{ pdf_url }}" width="100%" height="600" style="border: 1px solid #444;"></iframe>
 </div>
 {% endif %}
+<p class="text-center mb-2">
+    {% if invoice_number %}<strong>{{ invoice_number }}</strong>{% endif %}
+    {% if supplier %}{{ supplier }}{% endif %}
+</p>
+{% if total is not none %}
+<div role="status" class="alert {{ 'alert-success' if total_matches else 'alert-warning' }} mb-3">
+    {% if total_matches %}Suma pozycji zgadza się z fakturą: {{ '%.2f'|format(total) }} zł.
+    {% else %}Faktura: {{ '%.2f'|format(total) }} zł, a pozycje poniżej: {{ '%.2f'|format(rows_total) }} zł. Sprawdź różnicę.{% endif %}
+</div>
+{% endif %}
+{% if other_lines %}
+<div role="alert" class="alert alert-warning mb-3">
+    <div>
+        <strong>Te linie faktury nie wejdą na stan:</strong>
+        <ul class="list-disc ml-5">{% for line in other_lines %}<li>{{ line }}</li>{% endfor %}</ul>
+    </div>
+</div>
+{% endif %}
 <form action="{{ url_for('products.confirm_invoice') }}" method="post" class="mt-3">
+    <input type="hidden" name="review" value="{{ review_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="overflow-x-auto">
     <table class="table table-sm align-middle min-w-[800px]">
@@ -96,7 +115,7 @@
             {% for row in rows %}
             <tr class="{{ 'table-success' if row.match_type in ['ean', 'sku'] else ('table-warning' if row.match_type == 'fuzzy' else '') }}">
                 <td class="text-center">{{ loop.index }}</td>
-                <td class="text-center"><input type="checkbox" name="accept_{{ loop.index0 }}" checked></td>
+                <td class="text-center"><input type="checkbox" name="accept_{{ loop.index0 }}" aria-label="Przyjmij pozycję {{ loop.index }}" {{ 'checked' if row.accept }}></td>
                 <td>
                     <input type="text" name="name_{{ loop.index0 }}" value="{{ row['Nazwa'] }}" 
                            class="input input-bordered input-sm w-full" style="font-size: 0.8rem;" title="{{ row['Nazwa'] }}">
@@ -122,13 +141,13 @@
                            class="input input-bordered input-sm w-full" style="font-size: 0.75rem;">
                 </td>
                 <td>
-                    <div class="product-selector dropdown" x-data="productSelector('{{ row.matched_ps_id or '' }}', '{{ row.matched_name|e if row.matched_ps_id else '+ Nowy produkt' }}')">
+                    <div class="product-selector dropdown" x-data="productSelector('{{ row.matched_ps_id or '' }}', {{ (row.matched_name or '+ Nowy produkt')|tojson|forceescape }})">
                         <input type="hidden" name="ps_id_{{ loop.index0 }}" :value="hiddenValue">
                         <button type="button" class="btn btn-sm btn-outline dropdown-trigger dropdown-toggle" 
                                 aria-expanded="false"
                                 x-ref="trigger" x-text="selectedLabel">
                         </button>
-                        <div class="dropdown-content menu bg-base-200">
+                        <div class="dropdown-content menu bg-base-200" tabindex="0">
                             <div class="dropdown-search">
                                 <input type="text" class="input input-bordered input-sm w-full" 
                                        placeholder="Szukaj produktu..." x-model="searchTerm"
@@ -136,11 +155,9 @@
                             </div>
                             <div class="dropdown-item new-product" :class="{ 'active': selectedPsId === '__new__' || selectedPsId === '' }"
                                @click.prevent.stop="selectItem('__new__', '+ Nowy produkt')">+ Nowy produkt</div>
-                            <div class="dropdown-item"
-                               @click.prevent.stop="selectItem('', '-- Brak (pomiń) --')">-- Brak (pomiń) --</div>
                             {% for ps in product_sizes %}
                             <div class="dropdown-item" :class="{ 'active': selectedPsId === '{{ ps['ps_id'] }}' }"
-                               @click.prevent.stop="selectItem('{{ ps['ps_id'] }}', '{{ ps['name']|e }} ({{ ps['color']|e }}) {{ ps['size']|e }}')"
+                               @click.prevent.stop="selectItem('{{ ps['ps_id'] }}', {{ (ps['name'] ~ ' (' ~ ps['color'] ~ ') ' ~ ps['size'])|tojson|forceescape }})"
                                data-ps-id="{{ ps['ps_id'] }}"
                                data-search="{{ ps['name']|lower }} {{ ps['color']|lower }} {{ ps['size']|lower }} {{ ps['barcode'] or '' }}"
                                x-show="matchesSearch($el)">
@@ -150,6 +167,7 @@
                             {% endfor %}
                         </div>
                     </div>
+                    {% if row.uwaga %}<small class="block text-warning font-semibold">{{ row.uwaga }}</small>{% endif %}
                     <small class="block" style="font-size: 0.7rem;">
                         {% if row.match_type == 'ean' %}
                             <span class="match-ean" title="Dopasowano po kodzie EAN - pewne">✓ EAN</span>
@@ -194,9 +212,9 @@ document.addEventListener('alpine:init', () => {
         selectItem(psId, label) {
             this.selectedPsId = psId || '';
             this.selectedLabel = label;
-            const btn = this.$refs.trigger;
-            const dropdown = bootstrap.Dropdown.getOrCreateInstance(btn);
-            dropdown.hide();
+            this.searchTerm = '';
+            // Lista DaisyUI jest otwarta, dopoki cos w niej ma fokus.
+            document.activeElement.blur();
         },
 
         matchesSearch(el) {
@@ -205,17 +223,6 @@ document.addEventListener('alpine:init', () => {
             if (!psId || psId === '__new__') return true;
             const searchData = el.dataset.search || '';
             return searchData.includes(this.searchTerm.toLowerCase());
-        },
-
-        init() {
-            const btn = this.$refs.trigger;
-            btn.addEventListener('shown.bs.dropdown', () => {
-                this.searchTerm = '';
-                this.$nextTick(() => {
-                    const input = this.$refs.searchInput;
-                    if (input) input.focus();
-                });
-            });
         }
     }));
 });

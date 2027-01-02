@@ -97,6 +97,7 @@
                             <li><a href="{{ url_for('products.add_item') }}">Dodaj przedmiot</a></li>
                             <li><a href="{{ url_for('tiptop.reorder') }}">Nowe zamówienie (TipTop)</a></li>
                             <li><a href="{{ url_for('products.import_invoice') }}">Dostawa z faktury</a></li>
+                            <li><a href="{{ url_for('ksef.invoices') }}">Faktury z KSeF</a></li>
                         </ul>
                     </li>
                     <li><a class="{{ nav_cls(_bp == 'orders') }}" href="{{ url_for('orders.orders_list') }}">Zamówienia</a></li>

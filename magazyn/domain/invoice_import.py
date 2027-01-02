@@ -9,6 +9,7 @@ from typing import Dict, List, Tuple
 
 import pandas as pd
 from pypdf import PdfReader
+from sqlalchemy import func
 
 from ..constants import (
     ALL_SIZES,
@@ -240,7 +241,21 @@ def _parse_ksef_item(entry: str, sku_map: Dict[int, Tuple[str, str]]) -> Dict | 
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
 
-    body = re.sub(r"\s+", " ", match.group("body")).strip()
+    name, color, size = ksef_name_color_size(match.group("body"), sku)
+    return {
+        "Nazwa": name,
+        "Kolor": color,
+        "Rozmiar": size,
+        "Ilość": quantity,
+        "Cena": float(price),
+        "Barcode": barcode,
+        "SKU": sku,
+    }
+
+
+def ksef_name_color_size(body: str, sku: str) -> Tuple[str, str, str]:
+    """Nazwa, kolor i rozmiar z opisu "Smycz dla psa Truelove czarny> L"."""
+    body = re.sub(r"\s+", " ", body).strip()
     size = _size_from_sku(sku)
     color = ""
 
@@ -255,29 +270,23 @@ def _parse_ksef_item(entry: str, sku_map: Dict[int, Tuple[str, str]]) -> Dict | 
 
     name, trailing_color = split_trailing_color(name_part)
     color = trailing_color or color or _color_from_sku(sku)
-    if not size:
-        size = "Uniwersalny"
+    return name, color, size or "Uniwersalny"
 
-    return {
-        "Nazwa": name,
-        "Kolor": color,
-        "Rozmiar": size,
-        "Ilość": quantity,
-        "Cena": float(price),
-        "Barcode": barcode,
-        "SKU": sku,
-    }
 
 
 def _parse_ksef_text(text: str) -> pd.DataFrame:
     lines = [line.strip() for line in (text or "").splitlines()]
     sku_map = _parse_ksef_sku_map(lines)
-    rows = []
+    rows, unread = [], []
     for entry in _parse_ksef_entries(lines):
         row = _parse_ksef_item(entry, sku_map)
         if row:
             rows.append(row)
-    return pd.DataFrame(rows)
+        else:
+            unread.append(entry)
+    df = pd.DataFrame(rows)
+    df.attrs["other_lines"] = unread
+    return df
 
 
 _TIPTOP_ENTRY_NUMBER = re.compile(r"^(\d{1,3})( ?)(?=[^\W\d_])")
@@ -466,42 +475,70 @@ def _parse_pdf(file) -> Tuple[pd.DataFrame, str, str, str | None]:
     return df, invoice_number, supplier, delivery_date
 
 
+def invoice_key(number: str) -> str:
+    """Numer do porownan: PDF gubi przedrostek "FS", ktory jest w KSeF."""
+    compact = re.sub(r"\s+", "", number or "").upper()
+    return re.sub(r"^(FAKTURA|FS|FV|VAT)+(?=.*\d)", "", compact)
+
+
+def _same_supplier(first: str | None, second: str | None) -> bool:
+    """Ten sam numer u innego dostawcy to inna faktura. Porownuje pierwszy czlon nazwy."""
+    names = [(name or "").casefold().split()[:1] for name in (first, second)]
+    return not all(names) or names[0] == names[1]
+
+
 class RepeatedPurchases:
     """Rozpoznaje linie zapisane przy poprzednim imporcie tej samej faktury.
 
-    Liczy, ile takich samych linii bylo w bazie przed importem. Druga identyczna
-    linia na jednej fakturze to osobna sztuka, a nie powtorka.
+    Liczy sztuki zapisane przed importem, a nie linie, wiec druga linia z tym samym
+    produktem na jednej fakturze nadal wchodzi. Data i cena nie maja znaczenia, bo
+    PDF i KSeF tej samej faktury moga sie nimi roznic. Bez numeru faktury
+    powtorka to linia z ta sama data, iloscia i cena.
     """
 
-    def __init__(self, db, invoice_number: str | None, delivery_date: str):
+    def __init__(
+        self, db, invoice_number: str | None, delivery_date: str, supplier: str | None = None
+    ):
         self.db = db
-        self.invoice_number = invoice_number
         self.delivery_date = delivery_date
+        self.skipped = 0
         self._left: Dict[tuple, int] = {}
         from ..services.agent_state import write_state
 
         # Jeden import naraz, wiec podwojne klikniecie czeka na pierwszy zapis.
         write_state(db, "invoice_import", datetime.now().isoformat())
+        self._numbers = {
+            number
+            for number, saved_supplier in db.query(
+                PurchaseBatch.invoice_number, PurchaseBatch.supplier
+            ).distinct()
+            if invoice_number
+            and invoice_key(number) == invoice_key(invoice_number)
+            and _same_supplier(saved_supplier, supplier)
+        }
+        self._has_number = bool(invoice_number)
 
     def already_recorded(self, product_id: int, size: str, quantity: int, price) -> bool:
-        key = (product_id, size, quantity, _to_decimal(price))
+        key = (product_id, size) if self._has_number else (
+            product_id, size, quantity, _to_decimal(price)
+        )
         if key not in self._left:
-            self._left[key] = (
-                self.db.query(PurchaseBatch)
-                .filter_by(
-                    product_id=product_id,
-                    size=size,
-                    quantity=quantity,
-                    price=key[3],
-                    purchase_date=self.delivery_date,
-                    invoice_number=self.invoice_number,
-                )
-                .count()
-            )
+            self._left[key] = self._recorded_units(*key)
         if self._left[key] <= 0:
             return False
-        self._left[key] -= 1
+        self._left[key] -= quantity
+        self.skipped += 1
         return True
+
+    def _recorded_units(self, product_id, size, quantity=None, price=None) -> int:
+        batches = self.db.query(func.coalesce(func.sum(PurchaseBatch.quantity), 0)).filter_by(
+            product_id=product_id, size=size
+        )
+        if self._has_number:
+            return batches.filter(PurchaseBatch.invoice_number.in_(self._numbers)).scalar()
+        return batches.filter_by(
+            quantity=quantity, price=price, purchase_date=self.delivery_date, invoice_number=None
+        ).scalar()
 
 
 def _find_product(db, category, brand, series, color) -> Product | None:
@@ -550,6 +587,7 @@ def _import_invoice_df(
     supplier: str = None,
     delivery_date: str | None = None,
     db=None,
+    repeats: RepeatedPurchases | None = None,
 ):
     """Record purchases using rows from a DataFrame.
 
@@ -567,12 +605,12 @@ def _import_invoice_df(
     if db is None:
         # Cala faktura w jednej transakcji: blad jednej linii nie zostawia polowy.
         with get_session() as db:
-            return _import_invoice_df(df, invoice_number, supplier, delivery_date, db=db)
+            return _import_invoice_df(df, invoice_number, supplier, delivery_date, db, repeats)
 
     if not delivery_date:
         delivery_date = datetime.now().strftime('%Y-%m-%d')
     settled: Dict[str, int] = {}
-    repeats = RepeatedPurchases(db, invoice_number, delivery_date)
+    repeats = repeats or RepeatedPurchases(db, invoice_number, delivery_date, supplier)
     for _, row in df.iterrows():
         name = normalize_product_title_fragment(row.get("Nazwa", ""))
         name = resolve_product_alias(name)
@@ -657,6 +695,7 @@ def import_invoice_rows(
     supplier: str = None,
     delivery_date: str | None = None,
     db=None,
+    repeats: RepeatedPurchases | None = None,
 ):
     """Record purchases from a list of row dictionaries.
 
@@ -673,6 +712,7 @@ def import_invoice_rows(
         supplier=supplier,
         delivery_date=delivery_date,
         db=db,
+        repeats=repeats,
     )
 
 
