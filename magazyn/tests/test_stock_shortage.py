@@ -166,6 +166,6 @@ def test_withdrawn_sale_gives_back_only_what_left_the_stock(item):
     record_purchase(item, "XL", 1, 100)
     _sell_for_order(item, "o3", 3)
     with get_session() as db:
-        _restore_sale(db, db.query(Sale).filter_by(product_id=item).one(), [])
+        _restore_sale(db, db.query(Sale).filter_by(product_id=item).one())
     quantity, _value, short = _state(item)
     assert (quantity, short) == (1, 0)

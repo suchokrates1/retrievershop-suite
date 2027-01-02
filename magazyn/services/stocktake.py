@@ -176,7 +176,7 @@ def refresh_unscanned(db, stocktake: Stocktake) -> None:
             item.expected_qty = ps.quantity
 
 
-def sold_waiting_for_packing(db) -> Dict[int, int]:
+def sold_waiting_for_packing(db, size_ids: Optional[Iterable[int]] = None) -> Dict[int, int]:
     """Sztuki sprzedane, ktore nie zeszly jeszcze ze stanu (rozmiar -> ilosc)."""
     packed = db.query(Sale.order_id).filter(Sale.order_id.isnot(None))
     rows = (
@@ -187,8 +187,9 @@ def sold_waiting_for_packing(db) -> Dict[int, int]:
             ~OrderProduct.order_id.in_(packed),
         )
         .group_by(OrderProduct.product_size_id)
-        .all()
     )
+    if size_ids is not None:
+        rows = rows.filter(OrderProduct.product_size_id.in_(list(size_ids)))
     return {size_id: int(quantity or 0) for size_id, quantity in rows}
 
 

@@ -1,4 +1,6 @@
+import os
 import shutil
+import socket
 
 import pytest
 from magazyn.factory import create_app
@@ -15,6 +17,25 @@ def _fast_test_database(dbapi_connection, _record):
     """Baza testowa zyje jeden test, wiec nie czekamy na zapis na dysk."""
     if type(dbapi_connection).__module__.startswith("sqlite3"):
         dbapi_connection.execute("PRAGMA synchronous=OFF")
+
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_external_network():
+    """Test nie moze trafic do prawdziwego Allegro, Messengera ani sklepu."""
+    real = socket.getaddrinfo
+
+    def local_only(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name not in LOCAL_HOSTS:
+            raise socket.gaierror(f"Test probowal polaczyc sie z {name}")
+        return real(host, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(socket, "getaddrinfo", local_only)
+        yield
 
 
 def make_product(category="Szelki", brand="Truelove", series=None, color="Czarny"):
@@ -192,3 +213,42 @@ def app_mod(app):
     app_mod.load_settings = load_settings
     app_mod.ALLEGRO_AUTHORIZATION_URL = ALLEGRO_AUTHORIZATION_URL
     return app_mod
+
+
+@pytest.fixture(scope="session")
+def _postgres_server(tmp_path_factory):
+    """Adres prawdziwego Postgresa: z TEST_POSTGRES_URL albo z pakietu pgserver."""
+    url = os.environ.get("TEST_POSTGRES_URL")
+    if url:
+        yield url
+        return
+    pgserver = pytest.importorskip("pgserver", reason="brak Postgresa do testow")
+    server = pgserver.get_server(tmp_path_factory.mktemp("pg"))
+    yield server.get_uri()
+    server.cleanup()
+
+
+@pytest.fixture
+def postgres(_postgres_server, monkeypatch):
+    """Pusta baza Postgres podlaczona pod ``magazyn.db`` na czas testu."""
+    from sqlalchemy import create_engine, text
+
+    import magazyn.db as db
+    from magazyn.models.base import Base
+
+    url = _postgres_server.replace("postgresql+psycopg2://", "postgresql://")
+    database = url.rsplit("/", 1)[-1].split("?")[0]
+    if os.environ.get("TEST_POSTGRES_URL") and "test" not in database:
+        pytest.fail("Nazwa bazy w TEST_POSTGRES_URL musi zawierac 'test'")
+    saved = db.engine, db.SessionLocal, db._is_postgres
+    admin = create_engine(url)
+    with admin.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    admin.dispose()
+    monkeypatch.setenv("DATABASE_URL", url)
+    db.configure_engine()
+    Base.metadata.create_all(db.engine)
+    yield db
+    db.engine.dispose()
+    db.engine, db.SessionLocal, db._is_postgres = saved

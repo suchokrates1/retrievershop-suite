@@ -29,7 +29,6 @@ SizeKey = Tuple[int, str]
 def correct_print_stock_deductions() -> List[dict]:
     """Zwraca listę cofniętych wierszy sprzedaży. Nic nie robi, gdy nie ma nadmiaru."""
     actions: List[dict] = []
-    woo_pushes: List[tuple] = []
     with get_session() as db:
         order_ids = [
             row[0]
@@ -41,8 +40,7 @@ def correct_print_stock_deductions() -> List[dict]:
             status = latest.get(order_id)
             if order_id in blocked or status in _SKIP_STATUSES:
                 continue
-            actions.extend(_correct_order(db, order_id, status, woo_pushes))
-    _push_woo(woo_pushes)
+            actions.extend(_correct_order(db, order_id, status))
     return actions
 
 
@@ -77,7 +75,7 @@ def _latest_statuses(db, order_ids: List[str]) -> Dict[str, str]:
     return found
 
 
-def _correct_order(db, order_id: str, status: Optional[str], woo_pushes: list) -> List[dict]:
+def _correct_order(db, order_id: str, status: Optional[str]) -> List[dict]:
     products = db.query(OrderProduct).filter(OrderProduct.order_id == order_id).all()
     fulfilled = status in FULFILLMENT_STATUSES
     expected = _expected_quantities(db, products) if fulfilled else {}
@@ -111,7 +109,7 @@ def _correct_order(db, order_id: str, status: Optional[str], woo_pushes: list) -
                 sale.quantity_returned,
             )
             continue
-        if not _restore_sale(db, sale, woo_pushes):
+        if not _restore_sale(db, sale):
             continue
         actions.append(
             {
@@ -149,7 +147,7 @@ def _expected_quantities(db, products: List[OrderProduct]) -> Dict[SizeKey, int]
     return expected
 
 
-def _restore_sale(db, sale: Sale, woo_pushes: list) -> bool:
+def _restore_sale(db, sale: Sale) -> bool:
     size_row = (
         db.query(ProductSize)
         .filter_by(product_id=sale.product_id, size=sale.size)
@@ -164,16 +162,5 @@ def _restore_sale(db, sale: Sale, woo_pushes: list) -> bool:
         size_row.stock_value = Decimal(str(size_row.stock_value or 0)) + value.quantize(
             Decimal("0.01")
         )
-        woo_pushes.append((size_row.id, size_row.woo_variation_id, size_row.quantity))
     db.delete(sale)
     return True
-
-
-def _push_woo(woo_pushes: list) -> None:
-    if not woo_pushes:
-        return
-    from .woo_stock_reconcile import maybe_push_woo_stock
-
-    for size_id, woo_vid, quantity in woo_pushes:
-        if size_id and woo_vid:
-            maybe_push_woo_stock(size_id, quantity=quantity)

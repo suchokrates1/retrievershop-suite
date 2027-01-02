@@ -69,6 +69,7 @@ def test_family_skips_when_fingerprint_matches():
         )
 
 
+@patch("magazyn.services.woo_stock_reconcile.sold_waiting_for_packing", new=lambda *_: {})
 def test_reconcile_skips_put_when_stock_unchanged():
     client = MagicMock()
     woo_index = {

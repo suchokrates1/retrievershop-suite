@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 import_all_models()
 
+from . import session_hooks  # noqa: E402,F401  rejestruje zdarzenia sesji
+
 
 def to_decimal(value) -> Decimal:
     if isinstance(value, Decimal):
@@ -280,6 +282,7 @@ def record_purchase(
     invoice_number=None,
     supplier=None,
     notes=None,
+    session=None,
 ):
     """Insert a purchase batch and increase stock quantity.
     
@@ -308,6 +311,7 @@ def record_purchase(
         invoice_number=invoice_number,
         supplier=supplier,
         notes=notes,
+        session=session,
     )
 
 
@@ -349,6 +353,7 @@ def consume_stock(
     shipping_cost=Decimal("0.00"),
     commission_fee=Decimal("0.00"),
     order_id=None,
+    session=None,
 ):
     """Remove quantity from stock and record the sale.
 
@@ -371,4 +376,5 @@ def consume_stock(
         sale_price=sale_price,
         shipping_cost=shipping_cost,
         commission_fee=commission_fee,
+        session=session,
     )

@@ -8,6 +8,7 @@ import pandas as pd
 
 from ..constants import ALL_SIZES, SIZED_SIZES, UNIWERSALNY
 from ..db import get_session
+from .stock_locks import lock_size
 from ..models.products import Product, ProductSize
 
 logger = logging.getLogger(__name__)
@@ -187,8 +188,13 @@ def update_product(
     barcodes: Dict[str, Optional[str]],
     purchase_prices: Optional[Dict[str, Optional[float]]] = None,
     sizing_mode: Optional[str] = None,
+    loaded_quantities: Optional[Dict[str, int]] = None,
 ):
-    """Update product details and size information."""
+    """Update product details and size information.
+
+    ``loaded_quantities`` to stany z chwili otwarcia formularza. Zapis dodaje
+    wtedy tylko roznice, wiec nie cofa sprzedazy z czasu edycji.
+    """
     sizing_mode = sizing_mode or SIZING_MODE_SIZED
     validate_sizing(sizing_mode, quantities, barcodes)
     # Walidacja wszystkich EAN przed aktualizacją produktu
@@ -237,11 +243,7 @@ def update_product(
                 if raw_price is not None and raw_price > 0:
                     unit_price = _to_decimal(raw_price)
 
-            ps = (
-                db.query(ProductSize)
-                .filter_by(product_id=product_id, size=size)
-                .first()
-            )
+            ps = lock_size(db, product_id, size)
             if not ps:
                 # Nie tworz "widmowego" wiersza dla rozmiaru bez stanu i bez
                 # kodu kreskowego - produkt ma byc albo rozmiarowy (XS-3XL),
@@ -261,6 +263,11 @@ def update_product(
                 ps.barcode = barcode
 
             # Ustaw stan na podana ilosc utrzymujac spojnosc stock_value.
+            if loaded_quantities and size in loaded_quantities:
+                change = qty - loaded_quantities[size]
+                if change == 0:
+                    continue
+                qty = max(0, (ps.quantity or 0) + change)
             apply_stock_adjustment(
                 ps, set_to=qty, unit_price=unit_price, reason="edit_item"
             )

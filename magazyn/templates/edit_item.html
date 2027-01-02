@@ -68,6 +68,7 @@
                 <label class="label-text">Rozmiar: {{ size }}</label>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
+                        <input type="hidden" name="loaded_quantity_{{ size }}" value="{{ info['quantity'] }}">
                         <input type="number" name="quantity_{{ size }}" value="{{ info['quantity'] }}" min="0" class="input input-bordered w-full" placeholder="Ilość">
                     </div>
                     <div>

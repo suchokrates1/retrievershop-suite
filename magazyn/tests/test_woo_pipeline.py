@@ -98,6 +98,7 @@ def test_woo_inpost_persists_shipment_id_before_label_wait():
     assert saved["inpost_shipment:woo_1"] == "ship-early"
 
 
+@patch("magazyn.services.woo_catalog_sync.sold_waiting_for_packing", new=lambda *_: {})
 def test_catalog_reuses_existing_product_images():
     from magazyn.services import woo_catalog_sync as sync_mod
 

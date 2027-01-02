@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import List
 
 import pandas as pd
 
-from ..config import settings
 from ..constants import ALL_SIZES, SIZED_SIZES, UNIWERSALNY
-from ..db import TWOPLACES, consume_stock, get_session, record_purchase, record_sale
+from ..db import consume_stock, get_session, record_purchase, record_sale
+from ..models.orders import Order, OrderProduct
 from ..models.products import Product, ProductSize
 from ..parsing import parse_product_info
+from ..session_hooks import after_commit
 from .offer_mapping import (
     MATCH_MANUAL,
     TRUSTED_MATCHES,
@@ -18,14 +19,10 @@ from .offer_mapping import (
 )
 from .product_codes import extra_codes, find_size_by_code
 from .products import _clean_barcode, _to_decimal, _to_int
+from .sale_costs import sale_line_costs
+from .stock_locks import lock_size, lock_sizes
 
 logger = logging.getLogger(__name__)
-
-
-def _calculate_shipping(amount: Decimal) -> Decimal:
-    from ..sales import calculate_shipping
-
-    return calculate_shipping(amount)
 
 
 def update_quantity(product_id: int, size: str, action: str):
@@ -38,11 +35,7 @@ def update_quantity(product_id: int, size: str, action: str):
     from ..services.stock_adjust import apply_stock_adjustment
 
     with get_session() as db:
-        ps = (
-            db.query(ProductSize)
-            .filter_by(product_id=product_id, size=size)
-            .first()
-        )
+        ps = lock_size(db, product_id, size)
         if not ps:
             logger.warning(
                 "Product id %s size %s not found, quantity update skipped",
@@ -149,7 +142,19 @@ def get_product_size_by_barcode(barcode: str):
 
 
 def import_from_dataframe(df: pd.DataFrame):
-    """Import products from a pandas DataFrame."""
+    """Import products from a pandas DataFrame.
+
+    Kolumna, ktorej nie ma w pliku, niczego nie zmienia. Plik bez nazwy, koloru
+    albo bez zadnej kolumny rozmiaru jest odrzucany, zanim cokolwiek zapisze.
+    """
+    from ..services.stock_adjust import apply_stock_adjustment
+
+    missing = [column for column in ("Nazwa", "Kolor") if column not in df.columns]
+    size_columns = [f"{kind} ({size})" for size in ALL_SIZES for kind in ("Ilość", "Barcode")]
+    if missing or not any(column in df.columns for column in size_columns):
+        needed = ", ".join(missing) or "Ilość (rozmiar) lub Barcode (rozmiar)"
+        raise ValueError(f"W pliku brakuje kolumn: {needed}. Nic nie zaimportowano.")
+
     with get_session() as db:
         for _, row in df.iterrows():
             name = row["Nazwa"]
@@ -176,154 +181,92 @@ def import_from_dataframe(df: pd.DataFrame):
                     f"Import produktu {name!r}: jednocześnie podano Uniwersalny i rozmiary XS–3XL."
                 )
             product.sizing_mode = "universal" if universal_active else "sized"
-            allowed_sizes = [UNIWERSALNY] if universal_active else SIZED_SIZES
-            for size in allowed_sizes:
-                qty_col = f"Ilość ({size})"
-                barcode_col = f"Barcode ({size})"
-                quantity = _to_int(row.get(qty_col, 0))
-                size_barcode = _clean_barcode(row.get(barcode_col))
-                column_present = qty_col in row.index or barcode_col in row.index
-                if quantity <= 0 and not size_barcode and not column_present:
+            for size in [UNIWERSALNY] if universal_active else SIZED_SIZES:
+                has_quantity = f"Ilość ({size})" in row.index
+                has_barcode = f"Barcode ({size})" in row.index
+                if not has_quantity and not has_barcode:
                     continue
-                ps = (
-                    db.query(ProductSize)
-                    .filter_by(product_id=product.id, size=size)
-                    .first()
-                )
+                ps = lock_size(db, product.id, size)
                 if not ps:
-                    db.add(
-                        ProductSize(
-                            product_id=product.id,
-                            size=size,
-                            quantity=quantity,
-                            barcode=size_barcode,
-                        )
-                    )
-                else:
-                    ps.quantity = quantity
-                    ps.barcode = size_barcode
+                    ps = ProductSize(product_id=product.id, size=size, quantity=0)
+                    db.add(ps)
+                    db.flush()
+                if has_barcode:
+                    ps.barcode = barcodes[size]
+                if has_quantity and not pd.isna(row[f"Ilość ({size})"]):
+                    apply_stock_adjustment(ps, set_to=quantities[size], reason="excel_import")
 
 
-def consume_order_stock(products: List[dict], order_id: str | None = None):
-    """Consume stock for products from a packed or shipped order.
+def consume_order_stock(products: List[dict], order_id: str | None = None, *, db=None):
+    """Zdejmij ze stanu wszystkie pozycje zamowienia w jednej transakcji.
 
-    ``order_id`` jest przekazywany dalej do ``consume_stock``/``record_sale``,
-    zeby powiazac powstale rekordy sprzedazy z konkretnym zamowieniem
-    (realny koszt zakupu FIFO na stronie zamowienia + poprawny zwrot do
-    oryginalnej partii).
+    Blad jednej pozycji cofa cale zamowienie. Sprzedaze dostaja ``order_id``,
+    zeby zwrot oddal towar po koszcie z chwili sprzedazy.
 
     Rozmiar bierze z pewnego dopasowania pozycji (``match_source``) albo z
     ``resolve_item``. Sam tytul nie wystarcza: taka pozycja konczy sie alertem.
     """
-    from .order_platform import is_woo_order
-
-    woo_order = bool(order_id and is_woo_order(order_id))
-    woo_fixed_applied = False
-    unmatched: List[str] = []
-
-    for item in products or []:
-        try:
-            qty = _to_int(item.get("quantity", 0))
-        except Exception:
-            qty = 0
-        if qty <= 0:
-            continue
-        barcode = str(
-            item.get("ean")
-            or item.get("barcode")
-            or item.get("sku")
-            or ""
-        ).strip()
-        name, size, color = parse_product_info(item)
-        price = _to_decimal(item.get("price_brutto", 0))
-        shipping_cost = _calculate_shipping(price)
-        # Uzyj pre-kalkulowanej prowizji z zamowienia recznego, jesli dostepna
-        if "commission_fee" in item and item["commission_fee"] is not None:
-            commission_fee = _to_decimal(item["commission_fee"])
-        elif woo_order:
-            from ..woocommerce_api.payments import (
-                DEFAULT_CARD_FIXED,
-                DEFAULT_CARD_PCT,
-            )
-            from ..settings_store import settings_store
-
-            def _dec(key: str, default: Decimal) -> Decimal:
-                raw = settings_store.get(key)
-                if raw is None or raw == "":
-                    return default
-                try:
-                    return Decimal(str(raw))
-                except Exception:
-                    return default
-
-            pct = _dec("WOO_FEE_CARD_PCT", DEFAULT_CARD_PCT)
-            fixed = _dec("WOO_FEE_CARD_FIXED", DEFAULT_CARD_FIXED)
-            # % na każdej linii; stała opłata tylko raz (pierwsza linia)
-            commission_fee = (price * pct / Decimal("100")).quantize(
-                TWOPLACES, rounding=ROUND_HALF_UP
-            )
-            if not woo_fixed_applied:
-                commission_fee = (commission_fee + fixed).quantize(
-                    TWOPLACES, rounding=ROUND_HALF_UP
-                )
-                woo_fixed_applied = True
-            if str(item.get("payment_method") or "").lower() in {"cod", "pobranie"}:
-                commission_fee = Decimal("0.00")
-        else:
-            commission_fee = (
-                price
-                * Decimal(str(settings.COMMISSION_ALLEGRO))
-                / Decimal("100")
-            ).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-        size = size or None
-        color = color or None
-
+    if db is None:
         with get_session() as db:
-            ps = None
-            if item.get("product_size_id") and item.get("match_source") in TRUSTED_MATCHES:
-                ps = db.get(ProductSize, item["product_size_id"])
-            if not ps:
-                ps = resolve_item(db, item).product_size
+            return consume_order_stock(products, order_id, db=db)
 
-            if ps:
-                consume_stock(
-                    ps.product_id,
-                    ps.size,
-                    qty,
-                    sale_price=price,
-                    shipping_cost=shipping_cost,
-                    commission_fee=commission_fee,
-                    order_id=order_id,
-                )
-                # Push Woo jest w consume_stock (maybe_push_woo_stock)
-            else:
-                logger.warning(
-                    "Unable to match product for order item: %s", item
-                )
-                unmatched.append(f"{item.get('name') or barcode} x{qty}")
-                placeholder = (
-                    db.query(Product)
-                    .filter_by(name="Unknown")
-                    .first()
-                )
-                if not placeholder:
-                    placeholder = Product(name="Unknown", color="")
-                    db.add(placeholder)
-                    db.flush()
-                record_sale(
-                    db,
-                    placeholder.id,
-                    size or "",
-                    qty,
-                    purchase_cost=Decimal("0.00"),
-                    sale_price=Decimal("0.00"),
-                    shipping_cost=Decimal("0.00"),
-                    commission_fee=Decimal("0.00"),
-                    order_id=order_id,
-                )
+    items = [(item, _quantity(item)) for item in products or []]
+    lines = [(item, qty, _resolve_size(db, item)) for item, qty in items if qty > 0]
+    lock_sizes(db, [size.id for _, _, size in lines if size])
+    order = db.get(Order, order_id) if order_id else None
+
+    unmatched: List[str] = []
+    for index, (item, qty, size) in enumerate(lines):
+        if size is None:
+            logger.warning("Unable to match product for order item: %s", item)
+            unmatched.append(f"{item.get('name') or item.get('ean') or '?'} x{qty}")
+            _record_unknown_sale(db, item, qty, order_id)
+            continue
+        costs = sale_line_costs(
+            db,
+            order,
+            _to_decimal(item.get("price_brutto", 0)),
+            qty,
+            commission_fee=item.get("commission_fee"),
+            first_line=index == 0,
+        )
+        consume_stock(
+            size.product_id,
+            size.size,
+            qty,
+            sale_price=costs.sale_price,
+            shipping_cost=costs.shipping_cost,
+            commission_fee=costs.commission_fee,
+            order_id=order_id,
+            session=db,
+        )
 
     if unmatched:
-        _alert_unmatched(order_id, unmatched)
+        after_commit(db, lambda: _alert_unmatched(order_id, unmatched))
+
+
+def _quantity(item: dict) -> int:
+    try:
+        return _to_int(item.get("quantity", 0))
+    except Exception:
+        return 0
+
+
+def _resolve_size(db, item: dict):
+    size = None
+    if item.get("product_size_id") and item.get("match_source") in TRUSTED_MATCHES:
+        size = db.get(ProductSize, item["product_size_id"])
+    return size or resolve_item(db, item).product_size
+
+
+def _record_unknown_sale(db, item: dict, quantity: int, order_id: str | None) -> None:
+    placeholder = db.query(Product).filter_by(name="Unknown").first()
+    if not placeholder:
+        placeholder = Product(name="Unknown", color="")
+        db.add(placeholder)
+        db.flush()
+    _name, size, _color = parse_product_info(item)
+    record_sale(db, placeholder.id, size or "", quantity, order_id=order_id)
 
 
 def _alert_unmatched(order_id: str | None, names: List[str]) -> None:
@@ -380,40 +323,41 @@ def ensure_fulfilled_order_sale(order_id: str) -> bool:
 
     Wydruk sam tego nie robi. Jeśli sprzedaż dla zamówienia już jest
     (także historyczna, z czasu gdy schodziła przy druku), nic nie dopisuj.
+    Blokada zamówienia ustawia dwa równoległe wywołania w kolejce.
     """
-    from sqlalchemy import func
-
-    from ..models.orders import OrderProduct
     from ..models.products import Sale
 
     with get_session() as db:
-        sold = (
-            db.query(func.coalesce(func.sum(Sale.quantity), 0))
-            .filter(Sale.order_id == order_id)
-            .scalar()
-        )
-        if int(sold or 0) > 0:
+        db.query(Order.order_id).filter(Order.order_id == order_id).with_for_update().first()
+        if db.query(Sale.id).filter(Sale.order_id == order_id, Sale.quantity > 0).first():
             return False
-        rows = db.query(OrderProduct).filter(OrderProduct.order_id == order_id).all()
+        rows = (
+            db.query(OrderProduct)
+            .filter(OrderProduct.order_id == order_id)
+            .order_by(OrderProduct.id)
+            .all()
+        )
         for row in rows:
             _refresh_item_match(db, row)
-        payload = [
-            {
-                "quantity": row.quantity,
-                "ean": row.ean,
-                "sku": row.sku,
-                "name": row.name,
-                "price_brutto": row.price_brutto,
-                "product_size_id": row.product_size_id,
-                "match_source": row.match_source,
-                "auction_id": row.auction_id,
-            }
-            for row in rows
-        ]
-    if not payload:
-        return False
-    consume_order_stock(payload, order_id=order_id)
-    return True
+        db.flush()
+        consume_order_stock(
+            [
+                {
+                    "quantity": row.quantity,
+                    "ean": row.ean,
+                    "sku": row.sku,
+                    "name": row.name,
+                    "price_brutto": row.price_brutto,
+                    "product_size_id": row.product_size_id,
+                    "match_source": row.match_source,
+                    "auction_id": row.auction_id,
+                }
+                for row in rows
+            ],
+            order_id,
+            db=db,
+        )
+        return bool(rows)
 
 
 __all__ = [

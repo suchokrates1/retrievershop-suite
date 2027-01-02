@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 from flask import (
     Blueprint,
     current_app,
@@ -13,15 +15,15 @@ from .db import get_session
 from .settings_store import SettingsPersistenceError, settings_store
 from .models.products import Product, Sale, ShippingThreshold
 from .services.print_agent_runtime import agent as label_agent
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from decimal import Decimal
 
 bp = Blueprint("sales", __name__)
 
 
-def calculate_shipping(amount: Decimal) -> Decimal:
+def calculate_shipping(amount: Decimal, db=None) -> Decimal:
     """Return shipping cost for given order value based on thresholds."""
-    with get_session() as db:
+    with nullcontext(db) if db is not None else get_session() as db:
         row = (
             db.query(ShippingThreshold)
             .filter(ShippingThreshold.min_order_value <= float(amount))
@@ -41,77 +43,54 @@ def list_sales():
     if per_page not in [25, 50, 100]:
         per_page = 25
     
-    with get_session() as db:
-        query = db.query(Sale, Product).outerjoin(Product, Sale.product_id == Product.id)
-        
-        if search:
-            search_pattern = f"%{search}%"
-            query = query.filter(
-                db.query(Sale).filter(
-                    Sale.id == Sale.id  # placeholder
-                ).correlate(Sale).exists()
-            )
-            # Filtruj po nazwie produktu
-            query = (
-                db.query(Sale, Product)
-                .outerjoin(Product, Sale.product_id == Product.id)
-                .filter(
-                    or_(
-                        Product.category.ilike(search_pattern),
-                        Product.series.ilike(search_pattern),
-                        Product.color.ilike(search_pattern),
-                        Product.brand.ilike(search_pattern),
-                        Sale.size.ilike(search_pattern),
-                    )
+    filters = []
+    if search:
+        pattern = f"%{search}%"
+        filters = [
+            or_(
+                column.ilike(pattern)
+                for column in (
+                    Product.category, Product.series, Product.color, Product.brand, Sale.size
                 )
             )
-        
-        query = query.order_by(Sale.sale_date.desc())
+        ]
+
+    with get_session() as db:
+        def select_sales(*columns):
+            return (
+                db.query(*columns)
+                .select_from(Sale)
+                .outerjoin(Product, Sale.product_id == Product.id)
+                .filter(*filters)
+            )
+
+        query = select_sales(Sale, Product).order_by(Sale.sale_date.desc())
         total = query.count()
         rows = query.offset((page - 1) * per_page).limit(per_page).all()
-        
-        # Oblicz sumy dla calosciowego podsumowania (bez paginacji)
-        all_rows = (
-            db.query(Sale, Product)
-            .outerjoin(Product, Sale.product_id == Product.id)
+
+        # Podsumowanie calosci, bez stronicowania
+        totals_row = select_sales(
+            func.sum(Sale.sale_price),
+            func.sum(Sale.purchase_cost),
+            func.sum(Sale.commission_fee),
+            func.sum(Sale.shipping_cost),
+        ).first()
+        total_sale_price, total_purchase_cost, total_commission, total_shipping = (
+            float(value or 0) for value in totals_row
         )
-        if search:
-            search_pattern = f"%{search}%"
-            all_rows = all_rows.filter(
-                or_(
-                    Product.category.ilike(search_pattern),
-                    Product.series.ilike(search_pattern),
-                    Product.color.ilike(search_pattern),
-                    Product.brand.ilike(search_pattern),
-                    Sale.size.ilike(search_pattern),
-                )
-            )
-        
-        from sqlalchemy import func as sqfunc
-        totals = db.query(
-            sqfunc.sum(Sale.sale_price),
-            sqfunc.sum(Sale.purchase_cost),
-            sqfunc.sum(Sale.commission_fee),
-        ).select_from(Sale)
-        if search:
-            totals = totals.outerjoin(Product, Sale.product_id == Product.id).filter(
-                or_(
-                    Product.category.ilike(search_pattern),
-                    Product.series.ilike(search_pattern),
-                    Product.color.ilike(search_pattern),
-                    Product.brand.ilike(search_pattern),
-                    Sale.size.ilike(search_pattern),
-                )
-            )
-        totals_row = totals.first()
-        total_sale_price = float(totals_row[0] or 0)
-        total_purchase_cost = float(totals_row[1] or 0)
-        total_commission = float(totals_row[2] or 0)
-        
+        without_shipping = (
+            select_sales(Sale.sale_price, func.count(Sale.id))
+            .filter(func.coalesce(Sale.shipping_cost, 0) == 0, Sale.sale_price > 0)
+            .group_by(Sale.sale_price)
+        )
+        total_shipping += sum(
+            float(calculate_shipping(price, db=db)) * count for price, count in without_shipping
+        )
+
         sales = []
         for sale, product in rows:
-            shipping = sale.shipping_cost or calculate_shipping(
-                sale.sale_price
+            shipping = sale.shipping_cost or (
+                calculate_shipping(sale.sale_price, db=db) if sale.sale_price else Decimal("0")
             )
             profit = (
                 sale.sale_price
@@ -139,7 +118,7 @@ def list_sales():
             )
     
     total_pages = max(1, (total + per_page - 1) // per_page)
-    total_profit = total_sale_price - total_purchase_cost - total_commission
+    total_profit = total_sale_price - total_purchase_cost - total_commission - total_shipping
     
     return render_template(
         "sales_list.html",

@@ -9,6 +9,8 @@ from typing import Optional
 from sqlalchemy import desc
 
 from ..models.orders import Order, OrderStatusLog
+from ..notifications.alerts import send_critical_alert
+from ..session_hooks import after_commit
 from ..status_config import STATUS_EMAIL_MAP, STATUS_HIERARCHY
 
 
@@ -204,16 +206,13 @@ def add_order_status(
 
 def _schedule_woo_delivery_date(db, order) -> None:
     """Po commicie przekaz sklepowi date doreczenia (start 14 dni na odstapienie)."""
-    from sqlalchemy import event
-
     from ..domain.order_platform import is_woo_order
 
     if not is_woo_order(order):
         return
     woo_order_id = order.external_order_id
 
-    @event.listens_for(db, "after_commit", once=True)
-    def _push(session) -> None:
+    def _push() -> None:
         try:
             from ..woocommerce_api import WooClient
             from ..woocommerce_api.orders import set_order_delivered_at
@@ -224,31 +223,30 @@ def _schedule_woo_delivery_date(db, order) -> None:
                 "Nie przekazano daty doreczenia do Woo (zamowienie %s)", woo_order_id
             )
 
+    after_commit(db, _push)
+
 
 def _schedule_stock_deduction(db, order_id: str) -> None:
     """Zdejmij stan po commicie statusu, raz na zamówienie.
 
     Osobna sesja, więc nie koliduje z transakcją statusu. Drugi status
-    (np. wysłano po spakowano) nie dodaje drugiej sprzedaży.
+    (np. wysłano po spakowano) nie dodaje drugiej sprzedaży, a po błędzie
+    jest kolejną próbą.
     """
-    from sqlalchemy import event
-
     from ..domain.inventory import ensure_fulfilled_order_sale
 
-    pending = db.info.setdefault("fulfill_order_ids", set())
-    pending.add(order_id)
-    if db.info.get("fulfill_hook"):
-        return
-    db.info["fulfill_hook"] = True
+    def _deduct() -> None:
+        try:
+            ensure_fulfilled_order_sale(order_id)
+        except Exception as exc:
+            logger.exception("Nie udalo sie zdjac stanu dla %s", order_id)
+            send_critical_alert(
+                "Stan nie zdjety",
+                f"Zamowienie {order_id}: {exc}. Zadna pozycja nie zeszla ze stanu. "
+                "Nastepna zmiana statusu sprobuje ponownie.",
+            )
 
-    @event.listens_for(db, "after_commit")
-    def _deduct(session) -> None:
-        order_ids = list(session.info.pop("fulfill_order_ids", ()))
-        for oid in order_ids:
-            try:
-                ensure_fulfilled_order_sale(oid)
-            except Exception:
-                logger.exception("Nie udalo sie zdjac stanu dla %s", oid)
+    after_commit(db, _deduct)
 
 
 def latest_statuses_map(db, order_ids: Sequence[str]) -> dict[str, str]:

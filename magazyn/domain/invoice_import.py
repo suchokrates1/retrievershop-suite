@@ -19,6 +19,7 @@ from ..constants import (
 )
 from ..db import get_session
 from ..models.products import Product, ProductSize, PurchaseBatch
+from .stock_locks import lock_sizes
 from .product_codes import find_size_by_code, learn_code
 from .products import _clean_barcode, _to_decimal, _to_int, validate_ean
 
@@ -682,11 +683,50 @@ def _parse_pdf(file) -> Tuple[pd.DataFrame, str, str, str | None]:
     return df, invoice_number, supplier, delivery_date
 
 
+class RepeatedPurchases:
+    """Rozpoznaje linie zapisane przy poprzednim imporcie tej samej faktury.
+
+    Liczy, ile takich samych linii bylo w bazie przed importem. Druga identyczna
+    linia na jednej fakturze to osobna sztuka, a nie powtorka.
+    """
+
+    def __init__(self, db, invoice_number: str | None, delivery_date: str):
+        self.db = db
+        self.invoice_number = invoice_number
+        self.delivery_date = delivery_date
+        self._left: Dict[tuple, int] = {}
+        from ..services.agent_state import write_state
+
+        # Jeden import naraz, wiec podwojne klikniecie czeka na pierwszy zapis.
+        write_state(db, "invoice_import", datetime.now().isoformat())
+
+    def already_recorded(self, product_id: int, size: str, quantity: int, price) -> bool:
+        key = (product_id, size, quantity, _to_decimal(price))
+        if key not in self._left:
+            self._left[key] = (
+                self.db.query(PurchaseBatch)
+                .filter_by(
+                    product_id=product_id,
+                    size=size,
+                    quantity=quantity,
+                    price=key[3],
+                    purchase_date=self.delivery_date,
+                    invoice_number=self.invoice_number,
+                )
+                .count()
+            )
+        if self._left[key] <= 0:
+            return False
+        self._left[key] -= 1
+        return True
+
+
 def _import_invoice_df(
     df: pd.DataFrame,
     invoice_number: str = None,
     supplier: str = None,
     delivery_date: str | None = None,
+    db=None,
 ):
     """Record purchases using rows from a DataFrame.
 
@@ -701,9 +741,15 @@ def _import_invoice_df(
     from ..services.stock_shortage import settle_delivery
     from .product_short_names import size_short_name
 
+    if db is None:
+        # Cala faktura w jednej transakcji: blad jednej linii nie zostawia polowy.
+        with get_session() as db:
+            return _import_invoice_df(df, invoice_number, supplier, delivery_date, db=db)
+
     if not delivery_date:
         delivery_date = datetime.now().strftime('%Y-%m-%d')
     settled: Dict[str, int] = {}
+    repeats = RepeatedPurchases(db, invoice_number, delivery_date)
     for _, row in df.iterrows():
         name = normalize_product_title_fragment(row.get("Nazwa", ""))
         name = resolve_product_alias(name)
@@ -723,126 +769,114 @@ def _import_invoice_df(
         # Parse name into structured fields
         category, brand, series = parse_product_name_to_fields(name)
 
-        with get_session() as db:
-            ps = None
-            product = None
-            if barcode:
-                ps = find_size_by_code(db, barcode)
-                if ps:
-                    product = ps.product
-                    size = ps.size
+        ps = None
+        product = None
+        if barcode:
+            ps = find_size_by_code(db, barcode)
+            if ps:
+                product = ps.product
+                size = ps.size
 
+        if not product:
+            # Try to find by new structured fields first
+            product = (
+                db.query(Product)
+                .filter_by(category=category, brand=brand, series=series, color=color)
+                .first()
+            )
+            # Fallback: try by old name field for backward compatibility
             if not product:
-                # Try to find by new structured fields first
                 product = (
                     db.query(Product)
-                    .filter_by(category=category, brand=brand, series=series, color=color)
+                    .filter(Product._name == name, Product.color == color)
                     .first()
                 )
-                # Fallback: try by old name field for backward compatibility
-                if not product:
-                    product = (
-                        db.query(Product)
-                        .filter(Product._name == name, Product.color == color)
-                        .first()
+            if not product:
+                # If category was not detected, store original name in _name for backward compat
+                if category:
+                    product = Product(
+                        category=category,
+                        brand=brand,
+                        series=series,
+                        color=color
                     )
-                if not product:
-                    # If category was not detected, store original name in _name for backward compat
-                    if category:
-                        product = Product(
-                            category=category,
-                            brand=brand,
-                            series=series,
-                            color=color
-                        )
-                    else:
-                        # Unknown product type - store original name
-                        product = Product(
-                            _name=name,
-                            brand=brand,
-                            color=color
-                        )
-                    db.add(product)
-                    db.flush()
-
-            # Jesli size jest pusty, probuj znalezc jedyny ProductSize dla tego produktu
-            if not size and product:
-                sole_ps = (
-                    db.query(ProductSize)
-                    .filter_by(product_id=product.id)
-                    .all()
-                )
-                if len(sole_ps) == 1:
-                    size = sole_ps[0].size
-                    logger.info(
-                        "Uzupelniono pusty rozmiar na '%s' dla product_id=%s",
-                        size, product.id,
+                else:
+                    # Unknown product type - store original name
+                    product = Product(
+                        _name=name,
+                        brand=brand,
+                        color=color
                     )
+                db.add(product)
+                db.flush()
 
-            # Domyslny rozmiar Uniwersalny gdy brak rozmiaru po todas probach
-            if not size:
-                size = "Uniwersalny"
-                logger.info(
-                    "Ustawiono domyslny rozmiar 'Uniwersalny' dla product_id=%s",
-                    product.id if product else "?",
-                )
-
-            ps = (
+        # Jesli size jest pusty, probuj znalezc jedyny ProductSize dla tego produktu
+        if not size and product:
+            sole_ps = (
                 db.query(ProductSize)
-                .filter_by(product_id=product.id, size=size)
-                .first()
+                .filter_by(product_id=product.id)
+                .all()
             )
-            if not ps:
-                ps = ProductSize(
-                    product_id=product.id,
-                    size=size,
-                    quantity=0,
-                    barcode=barcode,
-                )
-                db.add(ps)
-            elif barcode and not ps.barcode:
-                # Rozmiar znaleziony po nazwie: kolejnych kodow nie dopisujemy.
-                learn_code(db, ps, barcode, source="invoice")
-
-            # Sprawdz czy taki batch juz istnieje (ochrona przed duplikatami)
-            existing_batch = (
-                db.query(PurchaseBatch)
-                .filter_by(
-                    product_id=product.id,
-                    size=size,
-                    quantity=quantity,
-                    price=price,
-                    purchase_date=delivery_date,
-                    invoice_number=invoice_number,
-                )
-                .first()
-            )
-            if existing_batch:
+            if len(sole_ps) == 1:
+                size = sole_ps[0].size
                 logger.info(
-                    f"Pomijam duplikat batcha: product={product.id} "
-                    f"size={size} qty={quantity} invoice={invoice_number}"
+                    "Uzupelniono pusty rozmiar na '%s' dla product_id=%s",
+                    size, product.id,
                 )
-                continue
 
-            db.add(
-                PurchaseBatch(
-                    product_id=product.id,
-                    size=size,
-                    quantity=quantity,
-                    price=price,
-                    purchase_date=delivery_date,
-                    barcode=barcode,
-                    invoice_number=invoice_number,
-                    supplier=supplier,
-                )
+        # Domyslny rozmiar Uniwersalny gdy brak rozmiaru po todas probach
+        if not size:
+            size = "Uniwersalny"
+            logger.info(
+                "Ustawiono domyslny rozmiar 'Uniwersalny' dla product_id=%s",
+                product.id if product else "?",
             )
-            ps.quantity += quantity
-            # Podnies wartosc magazynu (srednia wazona) o wartosc dostawy.
-            ps.stock_value = Decimal(str(ps.stock_value or 0)) + Decimal(quantity) * Decimal(str(price))
-            taken = settle_delivery(db, ps, quantity)
-            if taken:
-                label = size_short_name(ps)
-                settled[label] = settled.get(label, 0) + taken
+
+        ps = (
+            db.query(ProductSize)
+            .filter_by(product_id=product.id, size=size)
+            .first()
+        )
+        if not ps:
+            ps = ProductSize(
+                product_id=product.id,
+                size=size,
+                quantity=0,
+                barcode=barcode,
+            )
+            db.add(ps)
+        elif barcode and not ps.barcode:
+            # Rozmiar znaleziony po nazwie: kolejnych kodow nie dopisujemy.
+            learn_code(db, ps, barcode, source="invoice")
+
+        if repeats.already_recorded(product.id, size, quantity, price):
+            logger.info(
+                "Pomijam zapisana wczesniej linie: product=%s size=%s qty=%s invoice=%s",
+                product.id, size, quantity, invoice_number,
+            )
+            continue
+
+        db.flush()
+        lock_sizes(db, [ps.id])
+        db.add(
+            PurchaseBatch(
+                product_id=product.id,
+                size=size,
+                quantity=quantity,
+                price=price,
+                purchase_date=delivery_date,
+                barcode=barcode,
+                invoice_number=invoice_number,
+                supplier=supplier,
+            )
+        )
+        ps.quantity += quantity
+        # Podnies wartosc magazynu (srednia wazona) o wartosc dostawy.
+        ps.stock_value = Decimal(str(ps.stock_value or 0)) + Decimal(quantity) * Decimal(str(price))
+        taken = settle_delivery(db, ps, quantity)
+        if taken:
+            label = size_short_name(ps)
+            settled[label] = settled.get(label, 0) + taken
     return settled
 
 
@@ -851,6 +885,7 @@ def import_invoice_rows(
     invoice_number: str = None,
     supplier: str = None,
     delivery_date: str | None = None,
+    db=None,
 ):
     """Record purchases from a list of row dictionaries.
 
@@ -866,6 +901,7 @@ def import_invoice_rows(
         invoice_number=invoice_number,
         supplier=supplier,
         delivery_date=delivery_date,
+        db=db,
     )
 
 

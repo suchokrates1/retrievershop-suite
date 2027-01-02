@@ -88,6 +88,7 @@ def test_build_product_attributes_includes_brand_series_color_size():
     assert by_key[2]["variation"] is True
 
 
+@patch("magazyn.services.woo_catalog_sync.sold_waiting_for_packing", new=lambda *_: {})
 def test_sync_one_product_sends_categories_and_attributes():
     from magazyn.services import woo_catalog_sync as sync_mod
 
@@ -164,6 +165,7 @@ def test_sync_one_product_sends_categories_and_attributes():
     upload.assert_not_called()
 
 
+@patch("magazyn.services.woo_catalog_sync.sold_waiting_for_packing", new=lambda *_: {})
 def test_sync_one_family_shares_parent_across_colors():
     from magazyn.services import woo_catalog_sync as sync_mod
 

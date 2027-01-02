@@ -70,9 +70,7 @@ def settle_delivery(session, product_size: ProductSize, delivered: int) -> int:
         return 0
     settled = forgive(session, product_size, limit)
     if settled:
-        apply_stock_adjustment(
-            product_size, delta=-settled, reason="sold_before_delivery", push_woo=False
-        )
+        apply_stock_adjustment(product_size, delta=-settled, reason="sold_before_delivery")
         logger.info(
             "Odjeto %s szt. sprzedanych przed wpisaniem dostawy: product_id=%s size=%s",
             settled,

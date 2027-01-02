@@ -495,3 +495,75 @@ def test_import_invoice_rows_creates_new_product(app_mod):
         )
         assert ps.quantity == 4
         assert ps.barcode is None
+
+
+def test_failed_confirmation_saves_nothing_and_can_be_repeated(app_mod, client, login, monkeypatch):
+    from magazyn.services import invoice_confirm
+
+    with app_mod.get_session() as db:
+        product = Product(category="Szelki", color="Czarny")
+        product.sizes = [ProductSize(size=size, quantity=0) for size in ("M", "L")]
+        db.add(product)
+        db.flush()
+        ids = [size.id for size in product.sizes]
+    rows = [{"Nazwa": "Szelki", "Kolor": "Czarny", "Rozmiar": size, "Ilość": 1, "Cena": 5,
+             "Barcode": ""} for size in ("M", "L")]
+    with client.session_transaction() as sess:
+        sess["invoice_rows"] = rows
+        sess["invoice_number"] = "FV/9"
+    form = {f"{field}_{idx}": value for idx in (0, 1) for field, value in
+            {"accept": "y", "ps_id": ids[idx], "quantity": 3, "price": 5}.items()}
+    real, calls = invoice_confirm.record_purchase, []
+
+    def second_fails(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("baza padla")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(invoice_confirm, "record_purchase", second_fails)
+    page = client.post("/confirm_invoice", data=form)
+    assert page.status_code == 200
+    assert 'name="quantity_0"' in page.text and 'value="3"' in page.text
+
+    def stock():
+        with app_mod.get_session() as db:
+            return [db.get(ProductSize, size_id).quantity for size_id in ids]
+
+    assert stock() == [0, 0]
+    assert client.post("/confirm_invoice", data=form).status_code == 302
+    assert stock() == [3, 3]
+
+
+def test_edit_form_sends_the_quantity_it_was_opened_with(app_mod, client, login):
+    with app_mod.get_session() as db:
+        product = Product(category="Szelki", color="Czarny", sizing_mode="sized")
+        product.sizes = [ProductSize(size="M", quantity=5)]
+        db.add(product)
+        db.flush()
+        product_id, size_id = product.id, product.sizes[0].id
+    page = client.get(f"/edit_item/{product_id}").text
+    assert 'name="loaded_quantity_M" value="5"' in page
+
+    with app_mod.get_session() as db:
+        db.get(ProductSize, size_id).quantity = 4
+    client.post(f"/edit_item/{product_id}", data={
+        "category": "Szelki", "color": "Czarny", "sizing_mode": "sized",
+        "quantity_M": "5", "loaded_quantity_M": "5",
+    })
+    with app_mod.get_session() as db:
+        assert db.get(ProductSize, size_id).quantity == 4
+
+
+def test_sales_summary_subtracts_shipping(app_mod, client, login):
+    from magazyn.models.products import Sale
+
+    with app_mod.get_session() as db:
+        product = Product(category="Szelki", color="Czarny")
+        db.add(product)
+        db.flush()
+        for _ in range(2):
+            db.add(Sale(product_id=product.id, size="M", quantity=1, sale_date="2026-07-01",
+                        purchase_cost=40, sale_price=100, shipping_cost=9, commission_fee=10))
+    page = client.get("/sales?per_page=25&search=Szelki").text
+    assert "82.00 PLN" in page

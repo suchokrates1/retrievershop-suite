@@ -5,38 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from magazyn.services.stock_adjust import apply_stock_adjustment
 from magazyn.services.woo_stock_reconcile import reconcile_woo_stock
-
-
-def test_apply_stock_adjustment_pushes_woo_when_mapped():
-    size = SimpleNamespace(
-        id=10,
-        product_id=1,
-        size="L",
-        quantity=5,
-        stock_value=50,
-        woo_variation_id=99,
-    )
-    with patch("magazyn.services.woo_stock_reconcile.maybe_push_woo_stock") as push_fn:
-        old, new = apply_stock_adjustment(size, delta=-1, reason="test")
-    assert old == 5
-    assert new == 4
-    push_fn.assert_called_once_with(10, quantity=4)
-
-
-def test_apply_stock_adjustment_skips_push_when_unmapped():
-    size = SimpleNamespace(
-        id=10,
-        product_id=1,
-        size="L",
-        quantity=5,
-        stock_value=50,
-        woo_variation_id=None,
-    )
-    with patch("magazyn.services.woo_stock_reconcile.maybe_push_woo_stock") as push_fn:
-        apply_stock_adjustment(size, delta=-1, reason="test")
-    push_fn.assert_not_called()
 
 
 def test_reconcile_dedupes_duplicate_sku():
@@ -101,6 +70,7 @@ def test_reconcile_dedupes_duplicate_sku():
     assert any("variations/202" in p for p in put_paths)
 
 
+@patch("magazyn.services.woo_stock_reconcile.sold_waiting_for_packing", new=lambda *_: {})
 def test_reconcile_clears_stale_duplicate_variation_mapping():
     client = MagicMock()
     woo_index = {

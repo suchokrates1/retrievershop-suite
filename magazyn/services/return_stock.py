@@ -18,6 +18,7 @@ from ..domain.returns import (
     RETURN_STATUS_NOT_COLLECTED,
     RETURN_STATUS_PENDING,
 )
+from ..domain.stock_locks import lock_sizes
 from ..models.allegro import AllegroOffer
 from ..models.orders import Order, OrderProduct
 from ..models.products import ProductSize, Sale
@@ -152,6 +153,7 @@ def _restore_stock_for_return_item(
     if quantity <= 0:
         return 0
 
+    lock_sizes(db, [product_size.id])
     remaining = quantity
     restored = 0
 
@@ -164,6 +166,8 @@ def _restore_stock_for_return_item(
                 Sale.size == product_size.size,
             )
             .order_by(Sale.id.asc())
+            .populate_existing()
+            .with_for_update()
             .all()
         )
         for sale in sales:
@@ -218,7 +222,9 @@ def restore_stock_for_return(
     active_logger = log or logger
 
     with get_session() as db:
-        return_record = db.query(Return).filter(Return.id == return_id).first()
+        return_record = (
+            db.query(Return).filter(Return.id == return_id).with_for_update().first()
+        )
 
         if not return_record:
             active_logger.error("Zwrot #%s nie istnieje", return_id)
@@ -308,7 +314,11 @@ def restore_stock_for_return(
                 f"[STAN PRZYWROCONY] Zamowienie {return_record.order_id}\n"
                 f"Przywrocono stan: {', '.join(restored_items)}"
             )
-            send_message(message)
+            try:
+                send_message(message)
+            except Exception:
+                # Stan jest juz zapisany: brak wiadomosci nie jest bledem zwrotu.
+                active_logger.exception("Nie wyslano wiadomosci o zwrocie #%s", return_id)
 
             active_logger.info("Zakonczono obsluge zwrotu #%s", return_id)
             return True

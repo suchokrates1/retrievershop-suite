@@ -26,6 +26,8 @@ from ..woocommerce_api.products import (
     upsert_variation,
 )
 from .allegro_offer_content import sync_offer_content
+from .stocktake import sold_waiting_for_packing
+from .woo_stock_reconcile import sellable_quantity
 from .woo_product_naming import (
     apply_woo_lead_to_description,
     build_woo_lead,
@@ -520,6 +522,7 @@ def _sync_one_family(
     # (PDP/shop color photo swatches + Blocksy main-image swap).
     color_image_ids = _collect_color_image_ids(client, db, variants, alt_text=name)
 
+    waiting = sold_waiting_for_packing(db, [size.id for _, size, _ in variants])
     for product, size, offer in variants:
         price = (
             str(Decimal(str(offer.price)).quantize(Decimal("0.01")))
@@ -533,7 +536,7 @@ def _sync_one_family(
             variation_id=size.woo_variation_id,
             sku=size.barcode,
             regular_price=price,
-            stock_quantity=size.quantity or 0,
+            stock_quantity=sellable_quantity(size, waiting),
             size=size.size,
             color=color,
             image_id=color_image_ids.get(int(product.id)),

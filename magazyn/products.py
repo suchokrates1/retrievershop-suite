@@ -17,7 +17,7 @@ import os
 import io
 import logging
 
-from .db import get_session, record_purchase
+from .db import get_session
 from .domain.inventory import (
     export_rows,
     get_products_for_delivery,
@@ -143,16 +143,15 @@ def edit_item(product_id):
             return redirect(url_for("products.edit_item", product_id=product_id))
         color = form.color.data.strip()
         sizing_mode = form.sizing_mode.data
-        sizes = ALL_SIZES
         quantities = {
-            size: _to_int(getattr(form, f"quantity_{size}").data or 0) for size in sizes
+            size: _to_int(getattr(form, f"quantity_{size}").data or 0) for size in ALL_SIZES
         }
         barcodes = {
             size: (getattr(form, f"barcode_{size}").data or "").strip() or None
-            for size in sizes
+            for size in ALL_SIZES
         }
         purchase_prices = {
-            size: getattr(form, f"purchase_price_{size}").data for size in sizes
+            size: getattr(form, f"purchase_price_{size}").data for size in ALL_SIZES
         }
         try:
             updated = update_product(
@@ -165,6 +164,11 @@ def edit_item(product_id):
                 barcodes,
                 purchase_prices,
                 sizing_mode,
+                loaded_quantities={
+                    size: _to_int(request.form[f"loaded_quantity_{size}"])
+                    for size in ALL_SIZES
+                    if f"loaded_quantity_{size}" in request.form
+                },
             )
         except Exception as exc:
             logger.exception("Blad podczas aktualizacji produktu")
@@ -317,9 +321,7 @@ def import_products():
                 import_from_dataframe(df)
             except Exception as exc:
                 logger.exception("Blad podczas importowania produktow")
-                flash(
-                    f"B\u0142\u0105d podczas importowania produkt\u00f3w: {exc}"
-                )
+                flash(f"Błąd podczas importowania produktów: {exc}", "error")
         return redirect(url_for("products.items"))
     return render_template("import_products.html")
 
@@ -352,32 +354,32 @@ def import_invoice():
                 else:
                     raise ValueError("Nieobsługiwany format pliku")
 
-                rows, ps_list = match_invoice_rows(df.to_dict(orient="records"))
-                
+                rows, _ = match_invoice_rows(df.to_dict(orient="records"))
                 session["invoice_rows"] = rows
                 session["invoice_number"] = invoice_number
                 session["invoice_supplier"] = supplier
                 session["invoice_delivery_date"] = delivery_date
-                if pdf_path:
-                    session["invoice_pdf"] = pdf_path
-                else:
-                    session.pop("invoice_pdf", None)
-                return render_template(
-                    "review_invoice.html",
-                    rows=rows,
-                    invoice_number=invoice_number,
-                    supplier=supplier,
-                    pdf_url=(
-                        url_for("products.invoice_pdf") if pdf_path else None
-                    ),
-                    product_sizes=ps_list,
-                )
+                session["invoice_pdf"] = pdf_path
+                return _review_invoice()
             except Exception as exc:
                 logger.exception("Blad podczas importu faktury")
                 flash(f"Błąd podczas importu faktury: {exc}", "error")
                 return redirect(url_for("products.items"))
         return redirect(url_for("products.items"))
     return render_template("import_invoice.html")
+
+
+def _review_invoice():
+    """Ekran zatwierdzania faktury z biezacej sesji."""
+    rows, product_sizes = match_invoice_rows(session["invoice_rows"])
+    return render_template(
+        "review_invoice.html",
+        rows=rows,
+        invoice_number=session.get("invoice_number"),
+        supplier=session.get("invoice_supplier"),
+        pdf_url=url_for("products.invoice_pdf") if session.get("invoice_pdf") else None,
+        product_sizes=product_sizes,
+    )
 
 
 @bp.route("/invoice_pdf")
@@ -392,7 +394,8 @@ def invoice_pdf():
 @bp.route("/confirm_invoice", methods=["POST"])
 @login_required
 def confirm_invoice():
-    confirm_invoice_submission(request.form)
+    if not confirm_invoice_submission(request.form):
+        return _review_invoice()
     return redirect(url_for("products.items"))
 
 

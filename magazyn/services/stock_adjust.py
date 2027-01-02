@@ -19,6 +19,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Tuple
 
 from ..db import TWOPLACES, get_session
+from ..domain.stock_locks import lock_size
 from ..models.products import ProductSize
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,6 @@ def apply_stock_adjustment(
     delta: Optional[int] = None,
     unit_price=None,
     reason: Optional[str] = None,
-    push_woo: bool = True,
 ) -> Tuple[int, int]:
     """Rdzen korekty na juz zaladowanym ``ProductSize`` (bez otwierania sesji).
 
@@ -85,10 +85,6 @@ def apply_stock_adjustment(
     )
     if set_to is not None or reason == "manual_decrease":
         _drop_settled_by_hand(product_size, None if set_to is not None else -change)
-    if push_woo and product_size.id and getattr(product_size, "woo_variation_id", None):
-        from .woo_stock_reconcile import maybe_push_woo_stock
-
-        maybe_push_woo_stock(product_size.id, quantity=new_qty)
     return old_qty, new_qty
 
 
@@ -126,9 +122,7 @@ def adjust_stock(
     Zwraca krotke ``(stary_stan, nowy_stan)``.
     """
     with get_session() as db:
-        product_size = (
-            db.query(ProductSize).filter_by(product_id=product_id, size=size).first()
-        )
+        product_size = lock_size(db, product_id, size)
         if not product_size:
             raise ValueError(
                 f"Brak ProductSize dla product_id={product_id} size={size}"

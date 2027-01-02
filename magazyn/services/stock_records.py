@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import datetime
 import logging
+from contextlib import nullcontext
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
 from sqlalchemy import desc
 
 from ..domain.product_codes import learn_code
-from ..models.products import Product, ProductSize, PurchaseBatch, Sale
+from ..domain.stock_locks import lock_size
+from ..models.products import Product, PurchaseBatch, Sale
+from ..session_hooks import after_commit
 from .stock_shortage import settle_delivery
 
 logger = logging.getLogger(__name__)
@@ -71,6 +74,7 @@ def record_purchase(
     invoice_number=None,
     supplier=None,
     notes=None,
+    session=None,
 ) -> int:
     """Dodaj wpis dostawy (historia) i podnies stan oraz wartosc magazynu.
 
@@ -78,7 +82,7 @@ def record_purchase(
     """
     settled = 0
     purchase_date = purchase_date or datetime.datetime.now().strftime("%Y-%m-%d")
-    with session_factory() as session:
+    with nullcontext(session) if session is not None else session_factory() as session:
         price = decimal_converter(price)
         session.add(
             PurchaseBatch(
@@ -93,7 +97,7 @@ def record_purchase(
                 notes=notes,
             )
         )
-        product_size = session.query(ProductSize).filter_by(product_id=product_id, size=size).first()
+        product_size = lock_size(session, product_id, size)
         if product_size:
             product_size.quantity += quantity
             current_value = Decimal(str(product_size.stock_value or 0))
@@ -101,18 +105,6 @@ def record_purchase(
             if barcode:
                 learn_code(session, product_size, barcode, source="invoice")
             settled = settle_delivery(session, product_size, quantity)
-            size_id = product_size.id
-            new_qty = product_size.quantity
-            woo_vid = product_size.woo_variation_id
-        else:
-            size_id = None
-            new_qty = None
-            woo_vid = None
-
-    if size_id and woo_vid:
-        from .woo_stock_reconcile import maybe_push_woo_stock
-
-        maybe_push_woo_stock(size_id, quantity=new_qty)
     return settled
 
 
@@ -169,6 +161,7 @@ def consume_stock(
     shipping_cost=Decimal("0.00"),
     commission_fee=Decimal("0.00"),
     order_id: Optional[str] = None,
+    session=None,
 ) -> int:
     """Zdejmij stan magazynowy i zapisz sprzedaz z kosztem wg sredniej wazonej.
 
@@ -176,13 +169,13 @@ def consume_stock(
     (``stock_value * consumed / available``). Zdjecie calego stanu zeruje
     ``stock_value``. Gdy stanu brak (albo wartosc=0), koszt bierze sie z
     ostatniej znanej ceny dostawy zamiast 0. ``order_id`` (jesli podany)
-    laczy sprzedaz z zamowieniem.
+    laczy sprzedaz z zamowieniem. ``session``: dolacz do transakcji wywolujacego.
     """
-    with session_factory() as session:
+    with nullcontext(session) if session is not None else session_factory() as session:
         sale_price = decimal_converter(sale_price)
         shipping_cost = decimal_converter(shipping_cost)
         commission_fee = decimal_converter(commission_fee)
-        product_size = session.query(ProductSize).filter_by(product_id=product_id, size=size).first()
+        product_size = lock_size(session, product_id, size)
         if not product_size:
             log.warning("Missing stock entry for product_id=%s size=%s", product_id, size)
 
@@ -190,10 +183,6 @@ def consume_stock(
         to_consume = min(available, quantity)
         purchase_cost = Decimal("0.00")
         consumed = 0
-
-        size_id = product_size.id if product_size else None
-        woo_vid = product_size.woo_variation_id if product_size else None
-        new_qty = None
 
         if to_consume > 0 and product_size:
             stock_value = Decimal(str(product_size.stock_value or 0))
@@ -206,7 +195,6 @@ def consume_stock(
                 remaining_value if product_size.quantity > 0 else Decimal("0.00")
             )
             consumed = to_consume
-            new_qty = product_size.quantity
             _send_low_stock_alert(
                 session,
                 product_id,
@@ -259,11 +247,6 @@ def consume_stock(
         if product_size:
             sale.quantity_short = quantity - consumed
         _log_consumed_stock(session, product_id, size, consumed, log)
-
-    if size_id and woo_vid and new_qty is not None:
-        from .woo_stock_reconcile import maybe_push_woo_stock
-
-        maybe_push_woo_stock(size_id, quantity=new_qty)
     return consumed
 
 
@@ -281,7 +264,7 @@ def _send_low_stock_alert(
     try:
         product = session.query(Product).filter_by(id=product_id).first()
         name = product.name if product else str(product_id)
-        stock_alert_sender(name, size, quantity)
+        after_commit(session, lambda: stock_alert_sender(name, size, quantity))
     except Exception as exc:
         log.error("Low stock alert failed: %s", exc)
 

@@ -7,10 +7,16 @@ from collections import defaultdict
 from typing import Any, Optional
 
 from ..db import get_session
-from ..models.products import Product, ProductSize
+from ..models.products import ProductSize
+from .stocktake import sold_waiting_for_packing
 from ..woocommerce_api import WooClient, WooClientError
 
 logger = logging.getLogger(__name__)
+
+
+def sellable_quantity(size: ProductSize, waiting: dict[int, int]) -> int:
+    """Stan dla sklepu: bez sztuk sprzedanych, ktore czekaja na spakowanie."""
+    return max(0, int(size.quantity or 0) - waiting.get(size.id, 0))
 
 
 def _stock_status(qty: int) -> str:
@@ -187,12 +193,13 @@ def reconcile_woo_stock(*, dry_run: bool = False) -> dict[str, int]:
             .all()
         )
         stats["mag_skus"] = len(sizes)
+        waiting = sold_waiting_for_packing(db)
 
         for size in sizes:
             sku = (size.barcode or "").strip()
             if not sku:
                 continue
-            qty = int(size.quantity or 0)
+            qty = sellable_quantity(size, waiting)
             hits = list(woo_index.get(sku) or [])
 
             # Preferuj zmapowany wariant
@@ -375,8 +382,6 @@ def reconcile_woo_stock(*, dry_run: bool = False) -> dict[str, int]:
 
 def push_stock_for_product_size(
     product_size_id: int,
-    *,
-    quantity: Optional[int] = None,
 ) -> bool:
     """Wypchnij sam stan jednego wariantu do Woo, bez ceny i nazw."""
     try:
@@ -392,18 +397,18 @@ def push_stock_for_product_size(
             client,
             parent_id=size.product.woo_product_id,
             variation_id=size.woo_variation_id,
-            quantity=int(size.quantity or 0) if quantity is None else int(quantity),
+            quantity=sellable_quantity(size, sold_waiting_for_packing(db, [size.id])),
             dry_run=False,
         )
         return True
 
 
-def maybe_push_woo_stock(product_size_id: int | None, *, quantity: Optional[int] = None) -> None:
+def maybe_push_woo_stock(product_size_id: int | None) -> None:
     """Best-effort push stanu do Woo; nigdy nie rzuca do callera."""
     if not product_size_id:
         return
     try:
-        push_stock_for_product_size(int(product_size_id), quantity=quantity)
+        push_stock_for_product_size(int(product_size_id))
     except Exception:
         logger.exception("Nie zaktualizowano stanu Woo dla product_size_id=%s", product_size_id)
 
@@ -412,4 +417,5 @@ __all__ = [
     "maybe_push_woo_stock",
     "push_stock_for_product_size",
     "reconcile_woo_stock",
+    "sellable_quantity",
 ]

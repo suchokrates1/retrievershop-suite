@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Optional
 
 from sqlalchemy import desc
 
-from ..config import settings
-from ..db import TWOPLACES, consume_stock, get_session
+from ..db import consume_stock, get_session
 from ..domain.offer_mapping import MATCH_MANUAL
+from ..domain.sale_costs import sale_line_costs
+from ..domain.stock_locks import lock_sizes
 from ..models.orders import Order, OrderProduct, OrderStatusLog
 from ..models.products import Product, ProductSize, Sale
 from .order_status import add_order_status
+from .return_stock import _restore_stock_for_return_item
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,21 @@ def _same_family(a: Product, b: Product) -> bool:
         # Fallback: ten sam product_id (tylko zmiana rozmiaru)
         return a.id == b.id
     return key_a == key_b and any(key_a)
+
+
+def _cancel_replaced_sales(db, order_id: str, old_ps: ProductSize) -> bool:
+    """Wyzeruj przychod zamienionej pozycji. Zwraca, czy byla pierwsza w zamowieniu."""
+    sales = db.query(Sale).filter(Sale.order_id == order_id).order_by(Sale.id).all()
+    replaced = [
+        sale
+        for sale in sales
+        if sale.product_id == old_ps.product_id
+        and sale.size == old_ps.size
+        and (sale.quantity_returned or 0) >= sale.quantity
+    ]
+    for sale in replaced:
+        sale.sale_price = sale.shipping_cost = sale.commission_fee = Decimal("0.00")
+    return bool(replaced) and replaced[0] is sales[0]
 
 
 def _order_has_consumed_stock(db, order_id: str) -> bool:
@@ -204,10 +221,11 @@ def edit_order_item_variant(
     need_consume = False
     did_restore = False
     stock_was_consumed = False
-    consume_payload: Optional[dict] = None
 
     with get_session() as db:
-        order = db.query(Order).filter(Order.order_id == order_id).first()
+        order = (
+            db.query(Order).filter(Order.order_id == order_id).with_for_update().first()
+        )
         if not order:
             return OrderItemEditResult("Nie znaleziono zamowienia", "error", not_found=True)
 
@@ -253,10 +271,10 @@ def edit_order_item_variant(
         old_name = op.name or _format_variant_name(old_ps.product, old_ps.size or "")
         new_name = _format_variant_name(new_ps.product, new_ps.size or "")
         stock_was_consumed = _order_has_consumed_stock(db, order_id)
+        if stock_was_consumed:
+            lock_sizes(db, [old_ps.id, new_ps.id])
 
         if restore_previous_stock and stock_was_consumed:
-            from .return_stock import _restore_stock_for_return_item
-
             _restore_stock_for_return_item(db, order_id, old_ps, qty)
             did_restore = True
 
@@ -278,33 +296,22 @@ def edit_order_item_variant(
         )
 
         if stock_was_consumed:
+            # Ta sama transakcja: blad zdjecia nowego towaru cofa cala zamiane.
             need_consume = True
-            price = Decimal(str(op.price_brutto or 0))
-            from ..sales import calculate_shipping
-
-            shipping = calculate_shipping(price)
-            commission = (
-                price * Decimal(str(settings.COMMISSION_ALLEGRO)) / Decimal("100")
-            ).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-            consume_payload = {
-                "product_id": new_ps.product_id,
-                "size": new_ps.size,
-                "quantity": qty,
-                "sale_price": price,
-                "shipping_cost": shipping,
-                "commission_fee": commission,
-            }
-
-    if need_consume and consume_payload:
-        consume_stock(
-            consume_payload["product_id"],
-            consume_payload["size"],
-            consume_payload["quantity"],
-            sale_price=consume_payload["sale_price"],
-            shipping_cost=consume_payload["shipping_cost"],
-            commission_fee=consume_payload["commission_fee"],
-            order_id=order_id,
-        )
+            fixed_fee_free = _cancel_replaced_sales(db, order_id, old_ps)
+            costs = sale_line_costs(
+                db, order, op.price_brutto, qty, first_line=fixed_fee_free
+            )
+            consume_stock(
+                new_ps.product_id,
+                new_ps.size,
+                qty,
+                sale_price=costs.sale_price,
+                shipping_cost=costs.shipping_cost,
+                commission_fee=costs.commission_fee,
+                order_id=order_id,
+                session=db,
+            )
 
     correction_number = None
     correction_errors: list[str] = []

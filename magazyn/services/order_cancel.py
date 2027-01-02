@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Optional
 
-from sqlalchemy import desc, event
+from sqlalchemy import desc
 
 from .. import allegro_api
 from ..db import get_session
@@ -17,6 +17,7 @@ from ..domain.product_codes import find_size_by_code
 from ..models.orders import Order, OrderStatusLog
 from ..models.products import ProductSize, Sale
 from ..notifications.alerts import send_critical_alert
+from ..session_hooks import after_commit
 from ..settings_store import settings_store
 from .order_status import add_order_status
 from .print_agent_storage import remove_order_labels
@@ -157,12 +158,7 @@ def _alert_after_commit(db, order: Order, previous_status: str) -> None:
     if order.wfirma_invoice_id and not order.wfirma_correction_id:
         body += " Ma fakture bez korekty."
 
-    @event.listens_for(db, "after_commit", once=True)
-    def _send(_session) -> None:
-        try:
-            send_critical_alert(f"NIE WYSYLAJ: {who}", body)
-        except Exception:
-            logger.exception("Nie wyslano alertu o anulowaniu %s", order.order_id)
+    after_commit(db, lambda: send_critical_alert(f"NIE WYSYLAJ: {who}", body))
 
 
 def process_cancel_refund(order: Order, reason: str) -> tuple[bool, str]:
