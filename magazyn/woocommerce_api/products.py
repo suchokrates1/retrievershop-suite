@@ -103,7 +103,7 @@ def upsert_variation(
     *,
     variation_id: Optional[int],
     sku: str,
-    regular_price: str,
+    regular_price: Optional[str],
     stock_quantity: int,
     size: str,
     color: Optional[str] = None,
@@ -127,11 +127,13 @@ def upsert_variation(
         attrs.append({"name": "Rozmiar", "option": size_opt})
     payload: dict[str, Any] = {
         "sku": sku,
-        "regular_price": regular_price,
         "manage_stock": True,
         "stock_quantity": max(0, int(stock_quantity)),
         "attributes": attrs,
     }
+    # Brak ceny w magazynie nie moze wyzerowac ceny w sklepie
+    if regular_price is not None:
+        payload["regular_price"] = regular_price
     if image_id:
         payload["image"] = {"id": image_id}
 

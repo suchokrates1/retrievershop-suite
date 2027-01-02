@@ -15,6 +15,8 @@ import logging
 from ..db import get_session
 from ..domain.order_platform import is_allegro_order
 from ..models.orders import Order
+from .agent_state import write_state
+from .invoice_once import create_document_once, pending_key
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,7 @@ def generate_and_send_invoice(order_id: str) -> dict:
         {"success": bool, "invoice_number": str, "errors": list[str]}
     """
     from ..wfirma_api import WFirmaClient, create_invoice, download_invoice_pdf, find_or_create_contractor
+    from ..wfirma_api.invoices import find_document_by_description
     from ..allegro_api.invoices import upload_invoice_to_allegro
     from .email_service import send_invoice_email
 
@@ -140,14 +143,20 @@ def generate_and_send_invoice(order_id: str) -> dict:
 
         # 2. Wystaw fakture
         try:
-            inv = create_invoice(
-                client,
-                contractor_id=contractor_id,
-                contractor_data=contractor_data,
-                items=items,
-                payment_method="transfer",
-                invoice_type="bill",
-                description=f"Zamowienie {order_id}",
+            state_key = pending_key(order_id, "invoice")
+            description = f"Zamowienie {order_id}"
+            inv = create_document_once(
+                state_key,
+                find=lambda: find_document_by_description(client, description),
+                create=lambda: create_invoice(
+                    client,
+                    contractor_id=contractor_id,
+                    contractor_data=contractor_data,
+                    items=items,
+                    payment_method="transfer",
+                    invoice_type="bill",
+                    description=description,
+                ),
             )
             invoice_id = inv["invoice_id"]
             invoice_number = inv["invoice_number"]
@@ -155,6 +164,12 @@ def generate_and_send_invoice(order_id: str) -> dict:
         except Exception as exc:
             result["errors"].append(f"Blad wystawienia faktury wFirma: {exc}")
             return result
+
+        # Numer zapisujemy od razu: blad PDF albo Allegro nie moze go zgubic.
+        order.wfirma_invoice_id = invoice_id
+        order.wfirma_invoice_number = invoice_number
+        write_state(db, state_key, None)
+        db.commit()
 
         # 3. Pobierz PDF
         pdf_data = None
@@ -183,12 +198,7 @@ def generate_and_send_invoice(order_id: str) -> dict:
                 )
                 # Nie blokuj dalszego flow - Allegro upload to nice-to-have
 
-        # 5. Zapisz dane faktury w bazie
-        order.wfirma_invoice_id = invoice_id
-        order.wfirma_invoice_number = invoice_number
-        db.commit()
-
-        # 6. Wyslij email z PDF
+        # 5. Wyslij email z PDF
         pdf_filename = None
         if pdf_data and invoice_number:
             safe_nr = invoice_number.replace("/", "_").replace("\\", "_")
@@ -263,7 +273,8 @@ def generate_correction_invoice(
     """
     from ..wfirma_api import WFirmaClient
     from ..wfirma_api.invoices import (
-        create_correction_invoice, download_invoice_pdf, get_invoice,
+        create_correction_invoice, download_invoice_pdf, find_document_by_description,
+        get_invoice,
     )
     from ..models.returns import Return
     from .email_service import send_invoice_correction
@@ -339,11 +350,18 @@ def generate_correction_invoice(
                 reason = f"Korekta zerujaca do zamowienia {order_id}"
 
         try:
-            inv = create_correction_invoice(
-                client,
-                original_invoice_id=original_invoice_id,
-                corrected_items=corrected_items,
-                description=reason,
+            state_key = pending_key(order_id, "correction")
+            inv = create_document_once(
+                state_key,
+                find=lambda: find_document_by_description(
+                    client, reason, parent_id=original_invoice_id
+                ),
+                create=lambda: create_correction_invoice(
+                    client,
+                    original_invoice_id=original_invoice_id,
+                    corrected_items=corrected_items,
+                    description=reason,
+                ),
             )
             invoice_id = inv["invoice_id"]
             invoice_number = inv["invoice_number"]
@@ -355,6 +373,7 @@ def generate_correction_invoice(
         # Zapisz korekte w zamowieniu
         order.wfirma_correction_id = invoice_id
         order.wfirma_correction_number = invoice_number
+        write_state(db, state_key, None)
         db.commit()
 
         # Pobierz PDF korekty
@@ -507,7 +526,12 @@ def generate_variant_correction_invoice(
     Jesli brak faktury — skipped. Jesli zamowienie ma juz korekte — blad.
     """
     from ..wfirma_api import WFirmaClient
-    from ..wfirma_api.invoices import download_invoice_pdf, get_invoice
+    from ..wfirma_api.invoices import (
+        add_invoice,
+        download_invoice_pdf,
+        find_document_by_description,
+        get_invoice,
+    )
     from .email_service import send_invoice_correction
 
     result = {
@@ -618,23 +642,16 @@ def generate_variant_correction_invoice(
         }
 
         try:
-            api_result = client.request("invoices/add", data=invoice_data)
-            invoices = api_result.get("invoices", {})
-            if isinstance(invoices, list):
-                inv = invoices[0].get("invoice", {})
-            else:
-                first_key = next(
-                    (k for k in sorted(invoices) if k != "parameters"), None
-                )
-                inv = invoices[first_key].get("invoice", {}) if first_key else {}
-            invoice_id = inv.get("id")
-            invoice_number = inv.get("fullnumber", "")
-            if not invoice_id:
-                result["errors"].append(
-                    f"wFirma nie zwrocil id korekty: {api_result}"
-                )
-                return result
-            invoice_id = int(invoice_id)
+            state_key = pending_key(order_id, "variant")
+            inv = create_document_once(
+                state_key,
+                find=lambda: find_document_by_description(
+                    client, reason, parent_id=original_invoice_id
+                ),
+                create=lambda: add_invoice(client, invoice_data),
+            )
+            invoice_id = int(inv["invoice_id"])
+            invoice_number = inv["invoice_number"]
             result["invoice_number"] = invoice_number
         except Exception as exc:
             result["errors"].append(f"Blad wystawienia korekty wFirma: {exc}")
@@ -642,6 +659,7 @@ def generate_variant_correction_invoice(
 
         order.wfirma_correction_id = invoice_id
         order.wfirma_correction_number = invoice_number
+        write_state(db, state_key, None)
         db.commit()
 
         pdf_data = None

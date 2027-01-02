@@ -2,7 +2,7 @@ import hashlib
 import hmac
 from functools import wraps
 
-from flask import current_app, redirect, request, session, url_for
+from flask import current_app, jsonify, redirect, request, session, url_for
 
 from .db import get_session
 from .models.users import User
@@ -44,6 +44,9 @@ def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if "username" not in session:
+            # Skrypt strony nie zobaczylby przekierowania na formularz logowania
+            if request.is_json:
+                return jsonify({"error": "Sesja wygasła. Zaloguj się ponownie"}), 401
             return redirect(url_for("login"))
         return f(*args, **kwargs)
 

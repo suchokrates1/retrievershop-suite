@@ -91,6 +91,10 @@ function billingTypesPage() {
             }
         },
 
+        csrfToken() {
+            return document.querySelector('meta[name="csrf-token"]').content;
+        },
+
         async saveBillingType(row) {
             this.billingTypesLoading = true;
             this.billingTypesError = null;
@@ -98,7 +102,7 @@ function billingTypesPage() {
             try {
                 const r = await fetch('/api/stats/billing-types/' + encodeURIComponent(row.type_id), {
                     method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': this.csrfToken() },
                     body: JSON.stringify({ mapping_category: row.mapping_category || 'other' })
                 });
                 const payload = await r.json();
@@ -119,7 +123,10 @@ function billingTypesPage() {
             this.billingTypesError = null;
             this.billingTypesMessage = null;
             try {
-                const r = await fetch('/api/stats/billing-types/sync', { method: 'POST' });
+                const r = await fetch('/api/stats/billing-types/sync', {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': this.csrfToken() },
+                });
                 const payload = await r.json();
                 if (!r.ok || !payload.ok) {
                     throw new Error((payload.errors && payload.errors[0] && payload.errors[0].message) || ('HTTP ' + r.status));

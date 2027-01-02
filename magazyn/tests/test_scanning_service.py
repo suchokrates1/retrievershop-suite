@@ -1,9 +1,16 @@
+import json
+
+import pytest
+
 from magazyn.db import get_session
 from magazyn.models.orders import Order, OrderProduct, OrderStatusLog
+from magazyn.models.printing import PrintedOrder
 from magazyn.models.products import Product, ProductSize
 from magazyn.services.scanning import (
+    AmbiguousBarcode,
     barcode_matches_order,
     check_and_auto_pack,
+    load_order_for_barcode,
     parse_last_order_data,
 )
 
@@ -153,3 +160,56 @@ def test_check_and_auto_pack_respects_quantity_and_ignores_duplicate_scan(app):
     assert final_result.status == "packed"
     assert "scanned_products_for_order" not in scan_state
     assert _latest_status(app, "ORD-QTY") == "spakowano"
+
+def _printed(order_id, **data):
+    with get_session() as db:
+        db.add(PrintedOrder(order_id=order_id, last_order_data=json.dumps(data)))
+
+
+def test_krotki_kod_nie_otwiera_cudzego_zamowienia(app):
+    _printed("ORD-A", delivery_package_nr="620999000111222")
+    assert load_order_for_barcode("111") == (None, None)
+    assert load_order_for_barcode("0")[0] is None
+    assert load_order_for_barcode("000111222")[0] == "ORD-A"
+
+
+def test_kod_pasujacy_do_kilku_paczek_jest_odrzucany(app, client, login):
+    _printed("ORD-A", tracking_numbers=["AAA620999000111"])
+    _printed("ORD-B", tracking_numbers=["BBB620999000111"])
+    with pytest.raises(AmbiguousBarcode):
+        load_order_for_barcode("620999000111")
+    response = client.post("/label_scan", json={"barcode": "620999000111"})
+    assert response.status_code == 409
+    assert "kilku paczek" in response.get_json()["error"]
+
+
+def test_dokladny_numer_wygrywa_z_fragmentem(app):
+    _printed("ORD-A", tracking_numbers=["620999000111222"])
+    _printed("ORD-B", tracking_numbers=["620999000111"])
+    assert load_order_for_barcode("620999000111")[0] == "ORD-B"
+
+
+def test_nierozpoznana_pozycja_blokuje_pakowanie_i_daje_powod(app):
+    product_size_id = _create_auto_pack_order(app, order_id="ORD-X", quantity=1)
+    with get_session() as db:
+        db.add(OrderProduct(order_id="ORD-X", name="Nieznana smycz", quantity=1))
+    result = check_and_auto_pack(
+        {
+            "last_product_scan": {
+                "barcode": "1", "product_size_id": product_size_id,
+                "timestamp": 100.0, "scan_key": "1:100",
+            },
+            "last_label_scan": {"order_id": "ORD-X", "timestamp": 100.0},
+        },
+        now=101.0,
+    )
+    assert result.status == "unresolved_items"
+    assert "oznacz ją ręcznie" in result.blocked_message
+    with get_session() as db:
+        statuses = [row.status for row in db.query(OrderStatusLog).filter_by(order_id="ORD-X")]
+    assert "spakowano" not in statuses
+
+
+def test_wygasla_sesja_daje_401_dla_skanera(app, client):
+    assert client.post("/barcode_scan", json={"barcode": "1"}).status_code == 401
+    assert client.get("/scan_logs").status_code == 302

@@ -122,6 +122,9 @@
         if (!packing) {
             return '';
         }
+        if (packing.blocked) {
+            return packing.blocked;
+        }
         return packing.done < packing.total
             ? `Spakowane ${packing.done} z ${packing.total}`
             : 'Spakowano';
@@ -143,6 +146,9 @@
     };
 
     const UNKNOWN_CODE_SPEECH = 'Nie rozpoznano. Zeskanuj ponownie';
+    const OFFLINE_MESSAGE = 'Brak połączenia. Zeskanuj ponownie';
+    const SESSION_MESSAGE = 'Sesja wygasła. Zaloguj się ponownie';
+    const SERVER_ERROR_MESSAGE = 'Błąd serwera. Zeskanuj ponownie';
 
     const showError = (message, speech) => {
         const errorMessage = message || SCAN_ERROR_MESSAGE;
@@ -151,22 +157,36 @@
         speak(speech || errorMessage);
     };
 
-    const fetchBarcode = (endpoint, barcode, csrfToken) => {
-        return fetch(endpoint, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': csrfToken || ''
-            },
-            body: JSON.stringify({ barcode })
-        }).then((response) => {
-            if (!response.ok) {
-                const error = new Error('request-failed');
-                error.status = response.status;
-                throw error;
-            }
-            return response.json();
-        });
+    // Blad z trescia do wypowiedzenia; unknownCode tylko wtedy, gdy serwer nie zna kodu
+    const scanError = (message, unknownCode) => Object.assign(new Error(message), { unknownCode });
+
+    const fetchBarcode = async (endpoint, barcode, csrfToken) => {
+        let response;
+        try {
+            response = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken || ''
+                },
+                body: JSON.stringify({ barcode })
+            });
+        } catch (error) {
+            throw scanError(OFFLINE_MESSAGE, false);
+        }
+        const data = await response.json().catch(() => null);
+        if (response.ok && data) {
+            return data;
+        }
+        if (response.status === 404) {
+            throw scanError(SCAN_ERROR_MESSAGE, true);
+        }
+        if (data && data.error) {
+            throw scanError(data.error, false);
+        }
+        // Strona logowania albo odrzucony token formularza
+        const sessionLost = response.redirected || [400, 401, 403].includes(response.status);
+        throw scanError(sessionLost ? SESSION_MESSAGE : SERVER_ERROR_MESSAGE, false);
     };
 
     const detectBarcodeType = (barcode) => {
@@ -224,29 +244,33 @@
             endpoints = [{ url: BARCODE_ENDPOINT, asLabel: false }];
         }
 
+        const resetInput = () => {
+            if (input) {
+                input.value = '';
+                focusScannerInput(input);
+            }
+        };
+
         const tryNext = (index) => {
             if (index >= endpoints.length) {
                 showError(SCAN_ERROR_MESSAGE, UNKNOWN_CODE_SPEECH);
                 document.dispatchEvent(new CustomEvent('barcode:failed', { detail: { barcode } }));
-                if (input) {
-                    input.value = '';
-                    focusScannerInput(input);
-                }
+                resetInput();
                 return;
             }
 
             const { url, asLabel } = endpoints[index];
-            fetchBarcode(url, barcode, csrfToken)
-                .then((data) => {
-                    showSuccess(data, asLabel);
-                    if (input) {
-                        input.value = '';
-                        focusScannerInput(input);
-                    }
-                })
-                .catch(() => {
+            fetchBarcode(url, barcode, csrfToken).then((data) => {
+                showSuccess(data, asLabel);
+                resetInput();
+            }, (error) => {
+                if (error.unknownCode) {
                     tryNext(index + 1);
-                });
+                    return;
+                }
+                showError(error.message);
+                resetInput();
+            });
         };
 
         tryNext(0);

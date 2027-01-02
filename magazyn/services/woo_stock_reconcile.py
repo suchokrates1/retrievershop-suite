@@ -378,10 +378,7 @@ def push_stock_for_product_size(
     *,
     quantity: Optional[int] = None,
 ) -> bool:
-    """Wypchnij stan jednego wariantu do Woo."""
-    from ..models.allegro import AllegroOffer
-    from ..woocommerce_api.products import upsert_variation
-
+    """Wypchnij sam stan jednego wariantu do Woo, bez ceny i nazw."""
     try:
         client = WooClient()
     except WooClientError:
@@ -391,23 +388,12 @@ def push_stock_for_product_size(
         size = db.query(ProductSize).filter(ProductSize.id == product_size_id).first()
         if not size or not size.woo_variation_id or not size.product or not size.product.woo_product_id:
             return False
-        offer = (
-            db.query(AllegroOffer)
-            .filter(AllegroOffer.product_size_id == size.id)
-            .first()
-        )
-        price = str(offer.price) if offer else "0.00"
-        stock_qty = int(size.quantity or 0) if quantity is None else max(0, int(quantity))
-        color = (size.product.color or "").strip() or None
-        upsert_variation(
+        _set_variation_stock(
             client,
-            size.product.woo_product_id,
+            parent_id=size.product.woo_product_id,
             variation_id=size.woo_variation_id,
-            sku=size.barcode or "",
-            regular_price=price,
-            stock_quantity=stock_qty,
-            size=size.size,
-            color=color,
+            quantity=int(size.quantity or 0) if quantity is None else int(quantity),
+            dry_run=False,
         )
         return True
 

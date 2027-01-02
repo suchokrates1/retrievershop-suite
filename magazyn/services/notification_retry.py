@@ -8,6 +8,7 @@ import time
 from sqlalchemy import desc
 
 from ..db import get_session
+from ..domain.order_status_query import order_ids_in_status
 from ..models.orders import Order, OrderStatusLog
 from ..status_config import STATUS_EMAIL_MAP, STATUS_HIERARCHY
 from .email_service import (
@@ -61,6 +62,10 @@ def retry_pending_allegro_notifications() -> dict:
             .all()
         )
 
+        cancelled = set(
+            db.execute(order_ids_in_status(["anulowano"])).scalars()
+        )
+
         for order in orders:
             if not is_allegro_proxy_email(order.email):
                 continue
@@ -105,6 +110,7 @@ def retry_pending_allegro_notifications() -> dict:
                 not was_notification_sent(order, "invoice")
                 and order.delivery_package_nr
                 and not order.wfirma_invoice_id
+                and order.order_id not in cancelled
             ):
                 stats["retried"] += 1
                 try:

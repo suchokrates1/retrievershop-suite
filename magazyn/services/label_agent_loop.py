@@ -132,7 +132,10 @@ def run_print_iteration(agent) -> None:
             orders = []
         processor = agent._order_processor()
         for order in orders:
-            processor.process(order, queue, printed)
+            try:
+                processor.process(order, queue, printed)
+            except Exception as exc:
+                processor.handle_unexpected_error(str(order.get("order_id") or ""), exc)
     except Exception as exc:
         agent.logger.error("[BLAD PETLI ZAMOWIEN] %s", exc)
         PRINT_LABEL_ERRORS_TOTAL.labels(stage="loop").inc()

@@ -331,7 +331,7 @@ class TestStocktakeScanView:
         assert f"/stocktake/{stocktake_id}/report" in resp.headers["Location"]
 
     def test_brak_dostepu_bez_logowania(self, client, app):
-        """Bez zalogowania -> redirect do /login."""
+        """Bez zalogowania skaner dostaje 401 z trescia do wypowiedzenia."""
         with app.app_context():
             with get_session() as db:
                 st = _create_stocktake(db)
@@ -342,5 +342,5 @@ class TestStocktakeScanView:
             data=json.dumps({"barcode": "1234567890123"}),
             content_type="application/json",
         )
-        assert resp.status_code == 302
-        assert "/login" in resp.headers["Location"]
+        assert resp.status_code == 401
+        assert "Sesja wygasła" in resp.get_json()["error"]

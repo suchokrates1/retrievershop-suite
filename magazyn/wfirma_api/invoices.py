@@ -11,9 +11,28 @@ import logging
 from datetime import date
 from typing import Optional
 
-from .client import WFirmaClient, WFirmaError
+from .client import WFirmaClient, WFirmaError, WFirmaUncertainError
 
 logger = logging.getLogger(__name__)
+
+
+def add_invoice(client: WFirmaClient, invoice_data: dict) -> dict:
+    """Wyslij dokument do wFirma i zwroc jego id, numer i sume."""
+    result = client.request("invoices/add", data=invoice_data)
+    invoices = result.get("invoices") or {}
+    # wFirma zwraca dict z numerycznym kluczem lub liste
+    if isinstance(invoices, list):
+        invoice = invoices[0].get("invoice", {}) if invoices else {}
+    else:
+        first_key = next((k for k in sorted(invoices) if k != "parameters"), None)
+        invoice = invoices[first_key].get("invoice", {}) if first_key else {}
+    if not invoice.get("id"):
+        raise WFirmaUncertainError("wFirma nie zwrocil danych faktury", details=result)
+    return {
+        "invoice_id": invoice["id"],
+        "invoice_number": invoice.get("fullnumber", ""),
+        "total": float(invoice.get("total") or 0),
+    }
 
 
 def create_invoice(
@@ -120,33 +139,12 @@ def create_invoice(
     if series_id:
         invoice_data["invoices"][0]["invoice"]["series"] = {"id": series_id}
 
-    result = client.request("invoices/add", data=invoice_data)
-
-    # Wyciagnij dane faktury z odpowiedzi
-    invoices = result.get("invoices", [])
-    if not invoices:
-        raise WFirmaError("wFirma nie zwrocil danych faktury", details=result)
-
-    # wFirma zwraca dict z numerycznym kluczem lub liste
-    if isinstance(invoices, list):
-        invoice = invoices[0].get("invoice", {})
-    else:
-        first_key = next((k for k in sorted(invoices) if k != "parameters"), None)
-        invoice = invoices[first_key].get("invoice", {}) if first_key else {}
-    invoice_id = invoice.get("id")
-    invoice_number = invoice.get("fullnumber", "")
-    total = invoice.get("total", 0.0)
-
+    created = add_invoice(client, invoice_data)
     logger.info(
         "Utworzono fakture wFirma: %s (id=%s, total=%.2f)",
-        invoice_number, invoice_id, float(total),
+        created["invoice_number"], created["invoice_id"], created["total"],
     )
-
-    return {
-        "invoice_id": invoice_id,
-        "invoice_number": invoice_number,
-        "total": float(total),
-    }
+    return created
 
 
 def download_invoice_pdf(client: WFirmaClient, invoice_id: int) -> bytes:
@@ -215,6 +213,69 @@ def find_invoice(client: WFirmaClient, invoice_number: str) -> Optional[dict]:
     # Pierwszy wynik (klucz "0")
     first_key = next(k for k in sorted(invoices) if k != "parameters")
     return invoices[first_key].get("invoice")
+
+
+def find_document_by_description(
+    client: WFirmaClient,
+    description: str,
+    *,
+    parent_id: Optional[int] = None,
+) -> Optional[dict]:
+    """Znajdz dokument po opisie: fakture albo korekte do ``parent_id``.
+
+    Sluzy do sprawdzenia, czy przerwane wystawienie jednak sie udalo. Wynik,
+    ktorego nie da sie jednoznacznie ocenic, konczy sie wyjatkiem: lepiej nie
+    wystawic faktury niz wystawic druga.
+
+    Returns
+    -------
+    dict or None
+        Jak ``create_invoice``: invoice_id, invoice_number, total.
+    """
+    data = {
+        "invoices": {
+            "parameters": {
+                "conditions": {
+                    "condition": {
+                        "field": "description",
+                        "operator": "eq",
+                        "value": description,
+                    }
+                },
+                "order": {"desc": "id"},
+                "limit": 20,
+            }
+        }
+    }
+    invoices = client.request("invoices/find", data=data).get("invoices") or {}
+    if isinstance(invoices, list):
+        rows = invoices
+    else:
+        rows = [invoices[key] for key in invoices if key != "parameters"]
+
+    for row in rows:
+        invoice = row.get("invoice") or {}
+        if (invoice.get("description") or "").strip() != description.strip():
+            raise WFirmaUncertainError(
+                f"Sprawdz w wFirma, czy istnieje dokument z opisem: {description}"
+            )
+        is_correction = invoice.get("type") == "correction"
+        if is_correction != (parent_id is not None):
+            continue
+        if is_correction:
+            parent = (invoice.get("parent") or {}).get("id")
+            if not parent:
+                raise WFirmaUncertainError(
+                    f"Sprawdz w wFirma, czy istnieje korekta z opisem: {description}"
+                )
+            if int(parent) != int(parent_id):
+                continue
+        return {
+            "invoice_id": invoice.get("id"),
+            "invoice_number": invoice.get("fullnumber", ""),
+            "total": float(invoice.get("total") or 0),
+        }
+    return None
 
 
 def get_invoice(client: WFirmaClient, invoice_id: int) -> dict:
@@ -353,29 +414,10 @@ def create_correction_invoice(
         }]
     }
 
-    result = client.request("invoices/add", data=invoice_data)
-    invoices = result.get("invoices", {})
-    if not invoices:
-        raise WFirmaError("wFirma nie zwrocil danych korekty", details=result)
-
-    # Odpowiedz moze miec klucz "0" lub byc lista
-    if isinstance(invoices, list):
-        inv = invoices[0].get("invoice", {})
-    else:
-        first_key = next((k for k in sorted(invoices) if k != "parameters"), None)
-        inv = invoices[first_key].get("invoice", {}) if first_key else {}
-
-    invoice_id = inv.get("id")
-    invoice_number = inv.get("fullnumber", "")
-    total = inv.get("total", 0.0)
-
+    created = add_invoice(client, invoice_data)
     logger.info(
         "Utworzono korekte wFirma: %s (id=%s, total=%.2f, do faktury id=%s)",
-        invoice_number, invoice_id, float(total), original_invoice_id,
+        created["invoice_number"], created["invoice_id"], created["total"],
+        original_invoice_id,
     )
-
-    return {
-        "invoice_id": invoice_id,
-        "invoice_number": invoice_number,
-        "total": float(total),
-    }
+    return created

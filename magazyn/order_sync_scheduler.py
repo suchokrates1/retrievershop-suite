@@ -169,6 +169,7 @@ def _process_pending_invoices():
         {"processed": int, "success": int, "errors": int}
     """
     from .db import get_session
+    from .domain.order_status_query import order_ids_in_status
     from .models.orders import Order
     from .services.invoice_service import generate_and_send_invoice
 
@@ -186,6 +187,7 @@ def _process_pending_invoices():
                 Order.wfirma_invoice_id.is_(None),
                 Order.date_add >= cutoff,
                 or_(Order.order_id.like("allegro_%"), Order.order_id.like("woo_%")),
+                Order.order_id.not_in(order_ids_in_status(["anulowano"])),
             )
             .all()
         )

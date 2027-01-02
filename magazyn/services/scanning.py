@@ -25,6 +25,16 @@ logger = logging.getLogger(__name__)
 AUTO_PACK_SCAN_TTL_SECONDS = 120
 AUTO_PACK_REQUIRED_STATUS = "wydrukowano"
 AUTO_PACK_TARGET_STATUS = "spakowano"
+# Krotszy fragment kodu pasuje do wielu numerow przesylek
+MIN_PARTIAL_CODE_LENGTH = 6
+UNRESOLVED_ITEM_MESSAGE = (
+    "Nie spakowano. W zamówieniu jest produkt bez powiązania z magazynem. "
+    "Sprawdź paczkę i oznacz ją ręcznie"
+)
+
+
+class AmbiguousBarcode(Exception):
+    """Kod pasuje do wiecej niz jednej paczki."""
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,8 @@ class AutoPackResult:
     state_modified: bool = False
     # (spakowane, wszystkie) - tylko gdy ten skan trafil w brakujaca sztuke
     progress: tuple[int, int] | None = None
+    # Powod, dla ktorego paczka nie zostala spakowana. Musi byc wypowiedziany.
+    blocked_message: str | None = None
 
 
 def parse_last_order_data(raw: Any) -> dict[str, Any]:
@@ -89,30 +101,32 @@ def barcode_scan_candidates(barcode: str) -> list[str]:
     return unique
 
 
+def _order_codes(order_data: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Identyfikatory paczek i numery listow przewozowych zamowienia."""
+    package_ids = [str(value).strip() for value in order_data.get("package_ids") or [] if value]
+    waybills = [str(value).strip() for value in order_data.get("tracking_numbers") or [] if value]
+    waybills.append(str(order_data.get("delivery_package_nr") or "").strip())
+    return package_ids, [value for value in waybills if value]
+
+
+def barcode_equals_order_code(order_data: dict[str, Any], barcode: str) -> bool:
+    """Kod z etykiety jest dokladnie numerem paczki."""
+    package_ids, waybills = _order_codes(order_data)
+    codes = {*package_ids, *waybills}
+    return any(candidate in codes for candidate in barcode_scan_candidates(barcode))
+
+
 def barcode_matches_order(order_data: dict[str, Any], barcode: str) -> bool:
     """Sprawdź, czy kod z etykiety pasuje do zapisanych danych zamówienia."""
-    package_ids = order_data.get("package_ids") or []
-    tracking_numbers = [str(value) for value in (order_data.get("tracking_numbers") or [])]
-    delivery_package_nr = str(order_data.get("delivery_package_nr") or "").strip()
-
-    for candidate in barcode_scan_candidates(barcode):
-        if candidate in package_ids or candidate in tracking_numbers:
-            return True
-        if delivery_package_nr and candidate == delivery_package_nr:
-            return True
-
-        for tracking_number in tracking_numbers:
-            tracking_number = str(tracking_number or "")
-            if len(tracking_number) >= 6 and tracking_number in candidate:
-                return True
-            if len(candidate) >= 6 and candidate in tracking_number:
-                return True
-
-        if delivery_package_nr and len(delivery_package_nr) >= 6:
-            if delivery_package_nr in candidate or candidate in delivery_package_nr:
-                return True
-
-    return False
+    if barcode_equals_order_code(order_data, barcode):
+        return True
+    _package_ids, waybills = _order_codes(order_data)
+    return any(
+        len(shorter) >= MIN_PARTIAL_CODE_LENGTH and shorter in longer
+        for candidate in barcode_scan_candidates(barcode)
+        for waybill in waybills
+        for shorter, longer in [sorted((candidate, waybill), key=len)]
+    )
 
 
 def record_scan_event(
@@ -202,9 +216,18 @@ def check_and_auto_pack(
             .all()
         )
         required_counts = _required_product_counts(order_products)
+        has_unresolved = any(
+            _to_positive_int(item.product_size_id) is None for item in order_products
+        )
         if not required_counts:
             target_log.warning("Auto-pack: Brak produktów z product_size_id dla zamówienia %s", order_id)
-            return AutoPackResult(status="no_required_products", order_id=order_id)
+            return AutoPackResult(
+                status="no_required_products",
+                order_id=order_id,
+                flash_message=UNRESOLVED_ITEM_MESSAGE if has_unresolved else None,
+                flash_category="warning",
+                blocked_message=UNRESOLVED_ITEM_MESSAGE if has_unresolved else None,
+            )
 
         if product_size_id not in required_counts:
             target_log.warning(
@@ -255,6 +278,18 @@ def check_and_auto_pack(
                 progress=progress,
             )
 
+        if has_unresolved:
+            target_log.warning("Auto-pack: %s ma pozycje bez product_size_id", order_id)
+            return AutoPackResult(
+                status="unresolved_items",
+                order_id=order_id,
+                flash_message=UNRESOLVED_ITEM_MESSAGE,
+                flash_category="warning",
+                state_modified=state_modified,
+                progress=progress,
+                blocked_message=UNRESOLVED_ITEM_MESSAGE,
+            )
+
         add_order_status(
             db_session,
             order_id,
@@ -275,41 +310,58 @@ def check_and_auto_pack(
 
 
 def load_order_for_barcode(barcode: str) -> tuple[Optional[str], Optional[dict[str, Any]]]:
-    """Wczytaj zamówienie dla kodu etykiety lub numeru śledzenia."""
+    """Wczytaj zamówienie dla kodu etykiety lub numeru śledzenia.
+
+    Najpierw dokladny numer, potem fragment. Gdy pasuje kilka zamowien,
+    podnosi ``AmbiguousBarcode`` zamiast zgadywac.
+    """
     barcode = barcode.strip()
-    matched_order_id = None
-    order_data = None
+    if not barcode:
+        return None, None
 
+    orders = _printed_orders()
+    queued = _queued_orders(known=orders)
+    if barcode in orders:
+        return barcode, orders[barcode]
+    if barcode in queued:
+        return barcode, queued[barcode]
+
+    for candidates in (orders, queued):
+        for matches in (barcode_equals_order_code, barcode_matches_order):
+            found = [
+                (order_id, data)
+                for order_id, data in candidates.items()
+                if matches(data, barcode)
+            ]
+            if len(found) > 1:
+                raise AmbiguousBarcode(barcode)
+            if found:
+                return found[0]
+    return None, None
+
+
+def _printed_orders() -> dict[str, dict[str, Any]]:
     with get_session() as db_session:
-        direct = db_session.get(PrintedOrder, barcode)
-        if direct:
-            matched_order_id = direct.order_id
-            order_data = parse_last_order_data(direct.last_order_data)
+        rows = db_session.query(PrintedOrder.order_id, PrintedOrder.last_order_data).all()
+    return _parsed_orders(rows)
 
-        if not order_data:
-            for printed_order in db_session.query(PrintedOrder).all():
-                data = parse_last_order_data(printed_order.last_order_data)
-                if barcode_matches_order(data, barcode):
-                    matched_order_id = printed_order.order_id
-                    order_data = data
-                    break
 
-    if order_data:
-        return matched_order_id, order_data
-
+def _queued_orders(*, known: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Etykiety czekajace na wydruk, ktorych nie ma jeszcze w wydrukowanych."""
     try:
         with db_connect() as conn:
             rows = conn.execute(
                 text("SELECT order_id, last_order_data FROM label_queue")
             ).fetchall()
-            for order_id, data_json in rows:
-                data = parse_last_order_data(data_json)
-                if barcode == order_id or barcode_matches_order(data, barcode):
-                    return order_id, data
     except Exception as exc:
-        logger.debug("Nie udało się sprawdzić kolejki etykiet dla kodu %s: %s", barcode, exc)
+        logger.debug("Nie udało się sprawdzić kolejki etykiet: %s", exc)
+        return {}
+    return {key: data for key, data in _parsed_orders(rows).items() if key not in known}
 
-    return None, None
+
+def _parsed_orders(rows) -> dict[str, dict[str, Any]]:
+    parsed = {order_id: parse_last_order_data(raw) for order_id, raw in rows}
+    return {order_id: data for order_id, data in parsed.items() if data}
 
 
 def label_products(order_id: str | None, order_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -454,6 +506,7 @@ __all__ = [
     "AUTO_PACK_REQUIRED_STATUS",
     "AUTO_PACK_SCAN_TTL_SECONDS",
     "AUTO_PACK_TARGET_STATUS",
+    "AmbiguousBarcode",
     "AutoPackResult",
     "barcode_matches_order",
     "barcode_scan_candidates",

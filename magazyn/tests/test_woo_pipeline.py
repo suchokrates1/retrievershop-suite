@@ -74,7 +74,7 @@ def test_woo_inpost_persists_shipment_id_before_label_wait():
         _save_state_value=lambda key, value: saved.__setitem__(key, value),
     )
 
-    def _fake_create(order_data, *, on_shipment_created=None, wait_seconds=20.0):
+    def _fake_create(order_data, *, on_shipment_created=None, shipment_id=None):
         assert on_shipment_created is not None
         on_shipment_created("ship-early")
         assert saved.get("inpost_shipment:woo_1") == "ship-early"

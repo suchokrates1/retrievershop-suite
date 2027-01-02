@@ -111,6 +111,7 @@ def test_get_orders_includes_blad_druku_under_3_retries(app):
     """get_orders zwraca zamowienia z blad_druku gdy error_count < 3."""
     from magazyn.db import get_session
     from magazyn.models.orders import Order, OrderStatusLog
+    from magazyn.services.print_agent_status import set_print_error_status
     import time
 
     oid = "allegro_test-retry-blad"
@@ -135,11 +136,9 @@ def test_get_orders_includes_blad_druku_under_3_retries(app):
         order_ids = [o["order_id"] for o in orders]
         assert oid in order_ids
 
-        # Dodaj jeszcze 2x blad_druku (lacznie 3) - powinno byc pominiete
-        with get_session() as db:
-            db.add(OrderStatusLog(order_id=oid, status="blad_druku", notes="test2"))
-            db.add(OrderStatusLog(order_id=oid, status="blad_druku", notes="test3"))
-            db.commit()
+        # Trzy nieudane proby - powinno byc pominiete
+        for _ in range(3):
+            set_print_error_status(oid, "test", agent.logger)
 
         orders = agent.get_orders()
         order_ids = [o["order_id"] for o in orders]

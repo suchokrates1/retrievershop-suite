@@ -6,11 +6,12 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import desc, func
+from sqlalchemy import desc
 
 from ..db import get_session
 from ..domain.order_platform import is_allegro_order, is_manual_order, is_woo_order
 from ..models.orders import Order, OrderStatusLog
+from .print_agent_status import print_attempt_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -50,15 +51,9 @@ def collect_printable_orders(
             current_status = latest.status if latest else "pobrano"
 
             if current_status == "blad_druku":
-                error_count = (
-                    db.query(func.count(OrderStatusLog.id))
-                    .filter(
-                        OrderStatusLog.order_id == order.order_id,
-                        OrderStatusLog.status == "blad_druku",
-                    )
-                    .scalar()
-                ) or 0
-                if error_count >= max_print_error_retries:
+                if not print_attempt_allowed(
+                    db, latest, now=now(), max_attempts=max_print_error_retries
+                ):
                     continue
             elif current_status != "pobrano":
                 continue

@@ -157,4 +157,4 @@ def test_kafel_na_glownej_liczy_sztuki_do_zebrania(client, login, sizes):
 
 def test_wymaga_logowania(client, app):
     assert client.get("/zbieranie/lista").status_code == 302
-    assert client.post("/zbieranie/skan", json={"barcode": BELT}).status_code == 302
+    assert client.post("/zbieranie/skan", json={"barcode": BELT}).status_code == 401

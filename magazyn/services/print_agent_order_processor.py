@@ -237,8 +237,6 @@ class PrintOrderProcessor:
                 order_id,
                 exc.reason,
             )
-            self.logger.info("Retry za 60s dla %s", order_id)
-            self.wait(60)
             return
 
         self.logger.error(
@@ -253,16 +251,23 @@ class PrintOrderProcessor:
             self.logger,
         )
         self._notify_label_error(order_id)
-        self.logger.info("Retry za 60s dla %s", order_id)
-        self.wait(60)
+
+    def handle_unexpected_error(self, order_id: str, exc: Exception) -> None:
+        """Blad jednego zamowienia nie zatrzymuje pozostalych."""
+        self.logger.error("Blad zamowienia %s: %s", order_id, exc, exc_info=exc)
+        self.errors_total.labels(stage="loop").inc()
+        if not order_id:
+            return
+        set_print_error_status(
+            order_id, f"Blad przygotowania etykiety: {exc}", self.logger
+        )
+        self._notify_label_error(order_id)
 
     def _handle_shipment_rejected(self, order_id: str, reason: str) -> None:
         self.logger.error("Allegro odrzucilo etykiete dla %s: %s", order_id, reason)
         self.errors_total.labels(stage="label").inc()
         set_print_error_status(order_id, reason, self.logger)
         self._notify_label_error(order_id, reason)
-        self.logger.info("Retry za 60s dla %s", order_id)
-        self.wait(60)
 
     def _handle_missing_labels(self, order_id: str) -> None:
         self.logger.error(
@@ -276,8 +281,6 @@ class PrintOrderProcessor:
             self.logger,
         )
         self._notify_label_error(order_id)
-        self.logger.info("Retry za 60s dla %s", order_id)
-        self.wait(60)
 
     def _notify_label_error(self, order_id: str, reason: str | None = None) -> None:
         if self.should_send_error_notification(order_id):

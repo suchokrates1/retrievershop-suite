@@ -16,9 +16,11 @@ SHIPX_BASE = "https://api-shipx-pl.easypack24.net"
 
 
 class InpostShipxError(RuntimeError):
-    def __init__(self, message: str, *, payload: Any = None):
+    def __init__(self, message: str, *, payload: Any = None, uncertain: bool = False):
         super().__init__(message)
         self.payload = payload
+        # True: nie wiadomo, czy ShipX wykonal zadanie (timeout, 5xx)
+        self.uncertain = uncertain
 
 
 class InpostShipxClient:
@@ -44,13 +46,19 @@ class InpostShipxClient:
 
     def request(self, method: str, path: str, **kwargs) -> Any:
         url = f"{SHIPX_BASE}{path}"
-        response = requests.request(
-            method,
-            url,
-            headers=self._headers(),
-            timeout=self.timeout,
-            **kwargs,
-        )
+        try:
+            response = requests.request(
+                method,
+                url,
+                headers=self._headers(),
+                timeout=self.timeout,
+                **kwargs,
+            )
+        except requests.RequestException as exc:
+            raise InpostShipxError(
+                f"ShipX {method} {path}: brak polaczenia ({exc})",
+                uncertain=not isinstance(exc, requests.ConnectTimeout),
+            ) from exc
         if response.status_code >= 400:
             try:
                 payload = response.json()
@@ -59,6 +67,7 @@ class InpostShipxClient:
             raise InpostShipxError(
                 f"ShipX {method} {path} -> {response.status_code}: {payload}",
                 payload=payload,
+                uncertain=response.status_code >= 500,
             )
         if not response.content:
             return None
@@ -87,17 +96,38 @@ class InpostShipxClient:
     def get_shipment(self, shipment_id: str | int) -> dict:
         return self.request("GET", f"/v1/shipments/{shipment_id}")
 
+    def find_shipment_by_reference(self, reference: str) -> dict | None:
+        """Ostatnia nieanulowana przesylka z naszym numerem zamowienia.
+
+        ShipX nie filtruje po ``reference``; lista idzie od najnowszych.
+        """
+        result = self.request(
+            "GET",
+            f"/v1/organizations/{self.organization_id}/shipments",
+            params={"sort_by": "id", "sort_order": "desc"},
+        )
+        for shipment in (result or {}).get("items") or []:
+            if (
+                shipment.get("reference") == reference
+                and (shipment.get("status") or "").lower() not in {"canceled", "cancelled"}
+            ):
+                return shipment
+        return None
+
     def get_label_pdf(self, shipment_id: str | int) -> bytes:
         url = f"{SHIPX_BASE}/v1/shipments/{shipment_id}/label"
-        response = requests.get(
-            url,
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Accept": "application/pdf",
-            },
-            params={"format": "Pdf", "type": "A6"},
-            timeout=self.timeout,
-        )
+        try:
+            response = requests.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "Accept": "application/pdf",
+                },
+                params={"format": "Pdf", "type": "A6"},
+                timeout=self.timeout,
+            )
+        except requests.RequestException as exc:
+            raise InpostShipxError(f"ShipX label {shipment_id}: {exc}") from exc
         if response.status_code >= 400:
             raise InpostShipxError(
                 f"ShipX label {shipment_id} -> {response.status_code}: {response.text[:300]}"
@@ -255,38 +285,39 @@ def create_shipment_and_label(
     *,
     wait_seconds: float = 20.0,
     on_shipment_created: Callable[[str], None] | None = None,
+    shipment_id: str | None = None,
 ) -> dict[str, Any]:
     """Utworz przesylke ShipX i zwroc waybill + PDF bytes.
 
     ``on_shipment_created`` wywolywany zaraz po otrzymaniu id (przed waitem
     na confirmed/label) — pozwala zapisac id i uniknac duplikatow przy retry.
+    Z ``shipment_id`` dokancza przesylke z przerwanej proby zamiast tworzyc nowa.
     """
     client = InpostShipxClient()
-    shipment = client.create_shipment(build_shipment_payload(order_data))
-    shipment_id = shipment.get("id")
     if not shipment_id:
-        raise InpostShipxError(f"Brak id przesylki w odpowiedzi: {shipment}")
-    if on_shipment_created:
-        on_shipment_created(str(shipment_id))
+        shipment = client.create_shipment(build_shipment_payload(order_data))
+        shipment_id = shipment.get("id")
+        if not shipment_id:
+            raise InpostShipxError(
+                f"Brak id przesylki w odpowiedzi: {shipment}", uncertain=True
+            )
+        if on_shipment_created:
+            on_shipment_created(str(shipment_id))
 
     # C2C / locker: poczekaj na oferte, wykup, potwierdzenie i numer
-    waybill = ""
-    details: dict[str, Any] = shipment
     deadline = time.time() + wait_seconds
-    while time.time() < deadline:
+    while True:
         details = client.get_shipment(shipment_id)
         details = _buy_offer_if_needed(client, shipment_id, details)
         waybill = details.get("tracking_number") or ""
-        status = (details.get("status") or "").lower()
-        if waybill and status in {"confirmed", "dispatched", "dispatched_by_sender"}:
+        if waybill:
             break
-        if status in {"confirmed", "dispatched", "dispatched_by_sender"} and not waybill:
-            waybill = str(shipment_id)
-            break
+        if time.time() >= deadline:
+            # Id ShipX nie jest numerem listu: kurier i skaner go nie znaja
+            raise InpostShipxError(
+                f"ShipX nie nadal jeszcze numeru przesylce {shipment_id}"
+            )
         time.sleep(1.0)
-    else:
-        details = client.get_shipment(shipment_id)
-        waybill = details.get("tracking_number") or str(shipment_id)
 
     # Label bywa dostepny dopiero po confirmed
     label_pdf = b""

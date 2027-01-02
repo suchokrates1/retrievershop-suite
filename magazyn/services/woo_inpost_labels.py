@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from typing import Any, Dict, List
+
+
+_CREATING_PREFIX = "creating:"
 
 
 def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
@@ -24,35 +28,38 @@ def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
     if order_data.get("order_id") != order_id:
         order_data = {"order_id": order_id, **order_data}
 
-    if stored:
-        agent.logger.info("Woo %s: pobieram etykiete InPost %s", order_id, stored)
+    shipment_id = stored
+    if stored and stored.startswith(_CREATING_PREFIX):
+        # Poprzednia proba przerwala sie przy tworzeniu. Przesylka moze juz istniec.
         try:
-            label_pdf = InpostShipxClient().get_label_pdf(stored)
+            found = InpostShipxClient().find_shipment_by_reference(order_id)
         except InpostShipxError as exc:
             raise ApiError(str(exc)) from exc
-        return [
-            {
-                "shipment_id": stored,
-                "waybill": order_data.get("delivery_package_nr") or stored,
-                "carrier_id": "INPOST",
-                "courier_code": "INPOST",
-                "courier_package_nr": order_data.get("delivery_package_nr") or stored,
-                "label_pdf_b64": base64.b64encode(label_pdf).decode("ascii"),
-                "label_ext": "pdf",
-            }
-        ]
+        shipment_id = str(found["id"]) if found else None
+        if shipment_id:
+            agent._save_state_value(state_key, shipment_id)
+    if shipment_id:
+        agent.logger.info("Woo %s: dokanczam przesylke InPost %s", order_id, shipment_id)
+    else:
+        agent._save_state_value(
+            state_key, _CREATING_PREFIX + datetime.now().isoformat(timespec="seconds")
+        )
 
-    def _persist_shipment_id(shipment_id: str) -> None:
-        agent._save_state_value(state_key, shipment_id)
-        agent.logger.info("Woo %s: zapisano InPost shipment_id=%s", order_id, shipment_id)
+    def _persist_shipment_id(new_shipment_id: str) -> None:
+        agent._save_state_value(state_key, new_shipment_id)
+        agent.logger.info("Woo %s: zapisano InPost shipment_id=%s", order_id, new_shipment_id)
 
     try:
         result = create_shipment_and_label(
             order_data,
             on_shipment_created=_persist_shipment_id,
+            shipment_id=shipment_id,
         )
     except InpostShipxError as exc:
         agent.logger.error("InPost ShipX blad dla %s: %s", order_id, exc)
+        current = agent._load_state_value(state_key) or ""
+        if current.startswith(_CREATING_PREFIX) and not exc.uncertain:
+            agent._save_state_value(state_key, None)
         raise ApiError(str(exc)) from exc
 
     shipping_cost = result.get("shipping_cost")

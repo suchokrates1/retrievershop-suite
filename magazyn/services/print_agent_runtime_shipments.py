@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ..domain.order_platform import is_allegro_order
 from .print_agent_delivery import resolve_delivery_service_id
+from .print_agent_errors import ApiError
 from .shipment_waybills import extract_waybills_from_shipment_details
 
 _PENDING_PREFIX = "pending:"
@@ -38,15 +39,18 @@ def get_order_packages_from_shipment_management(
 
     if stored and not _is_pending(stored) and not _is_external(stored):
         try:
-            return [_stored_shipment_payload(stored, order_id, get_shipment_details, logger)]
+            details = get_shipment_details(stored)
         except Exception as exc:
-            logger.warning(
-                "Blad pobierania przesylki SM %s: %s. Usuwam mapping.",
-                stored,
-                exc,
-            )
-            save_state_value(state_key, None)
-            stored = None
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code != 404:
+                # Chwilowa awaria: numer przesylki zostaje, sprobujemy pozniej
+                raise ApiError(f"Nie pobrano przesylki {stored}: {exc}") from exc
+            details = None
+        if details is not None and details.get("status") != "CANCELLED":
+            return [_stored_shipment_payload(stored, order_id, details, logger)]
+        logger.warning("Przesylka SM %s nie istnieje albo jest anulowana", stored)
+        save_state_value(state_key, None)
+        stored = None
 
     if _is_external(stored):
         logger.warning(
@@ -168,8 +172,7 @@ def resolve_delivery_service_from_api(delivery_method: str, *, get_delivery_serv
     return resolve_delivery_service_id(delivery_method, services, logger)
 
 
-def _stored_shipment_payload(stored_shipment_id: str, order_id: str, get_shipment_details, logger) -> dict:
-    details = get_shipment_details(stored_shipment_id)
+def _stored_shipment_payload(stored_shipment_id: str, order_id: str, details: Dict[str, Any], logger) -> dict:
     carrier = details.get("carrier", "")
     waybills = extract_waybills_from_shipment_details(details)
     waybill = waybills[0] if waybills else ""

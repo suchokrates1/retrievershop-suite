@@ -87,7 +87,7 @@ def test_process_soft_skips_incomplete_receiver_for_young_order(monkeypatch):
         printed={},
     )
 
-    wait.assert_called_once_with(60)
+    wait.assert_not_called()
     send_notify.assert_not_called()
     assert status_calls == []
 
@@ -129,7 +129,7 @@ def test_process_escalates_incomplete_receiver_after_timeout(monkeypatch):
         printed={},
     )
 
-    wait.assert_called_once_with(60)
+    wait.assert_not_called()
     send_notify.assert_called_once_with("allegro_y")
     assert len(status_calls) == 1
     assert status_calls[0][0] == "allegro_y"
@@ -167,7 +167,7 @@ def test_process_writes_allegro_reason_to_status_and_messenger(monkeypatch):
         printed={},
     )
 
-    wait.assert_called_once_with(60)
+    wait.assert_not_called()
     send_notify.assert_called_once_with("allegro_phone", reason)
     assert status_calls == [("allegro_phone", reason, processor.logger)]
     errors_total.labels.assert_called_with(stage="label")

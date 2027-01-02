@@ -27,6 +27,15 @@ class LabelQueue(Base):
     retry_count = Column(Integer, default=0)
 
 
+class AgentState(Base):
+    """Wartosci trwale miedzy restartami (patrz services/agent_state.py)."""
+
+    __tablename__ = "agent_state"
+
+    key = Column(Text, primary_key=True)
+    value = Column(Text)
+
+
 class ScanLog(Base):
     """Log skanow kodow i etykiet."""
 
@@ -48,4 +57,4 @@ class ScanLog(Base):
     user = relationship("User")
 
 
-__all__ = ["LabelQueue", "PrintedOrder", "ScanLog"]
+__all__ = ["AgentState", "LabelQueue", "PrintedOrder", "ScanLog"]

@@ -161,3 +161,40 @@ def test_reconcile_clears_stale_duplicate_variation_mapping():
     assert stale.woo_variation_id is None
     assert owner.woo_variation_id == 201
     assert stats["remapped"] >= 1
+
+
+def test_zmiana_stanu_nie_wysyla_ceny(app):
+    from magazyn.db import get_session
+    from magazyn.models.products import Product, ProductSize
+    from magazyn.services.woo_stock_reconcile import push_stock_for_product_size
+
+    with get_session() as db:
+        product = Product(category="Szelki", color="Czarny", woo_product_id=10)
+        product.sizes = [ProductSize(size="M", quantity=4, barcode="1", woo_variation_id=20)]
+        db.add(product)
+        db.flush()
+        size_id = product.sizes[0].id
+
+    client = MagicMock()
+    with patch("magazyn.services.woo_stock_reconcile.WooClient", return_value=client):
+        assert push_stock_for_product_size(size_id) is True
+
+    path, payload = client.put.call_args.args[0], client.put.call_args.kwargs["json"]
+    assert path.endswith("/products/10/variations/20")
+    assert payload["stock_quantity"] == 4
+    assert "regular_price" not in payload
+
+
+def test_wariant_bez_ceny_pomija_cene():
+    from magazyn.woocommerce_api.products import upsert_variation
+
+    client = MagicMock()
+    with patch("magazyn.woocommerce_api.attributes.ensure_attribute", return_value=1):
+        for price in (None, "99.00"):
+            upsert_variation(
+                client, 10, variation_id=20, sku="1", regular_price=price,
+                stock_quantity=1, size="M",
+            )
+    without_price, with_price = [call.kwargs["json"] for call in client.put.call_args_list]
+    assert "regular_price" not in without_price
+    assert with_price["regular_price"] == "99.00"

@@ -12,7 +12,7 @@ import time
 from typing import Optional
 
 import requests
-from requests.exceptions import RequestException
+from requests.exceptions import ConnectTimeout, RequestException
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,10 @@ class WFirmaError(Exception):
         super().__init__(message)
         self.code = code
         self.details = details or {}
+
+
+class WFirmaUncertainError(WFirmaError):
+    """Nie wiadomo, czy wFirma utworzyla dokument. Nie wolno wyslac go ponownie."""
 
 
 class WFirmaClient:
@@ -101,7 +105,11 @@ class WFirmaClient:
         ------
         WFirmaError
             Gdy API zwroci blad lub request nie powiedzie sie.
+        WFirmaUncertainError
+            Gdy polaczenie padlo przy tworzeniu (``*/add``). Takich zadan nie
+            ponawiamy, bo dokument mogl juz powstac.
         """
+        creates = action.endswith("/add")
         url = f"{self.BASE_URL}/{action}"
         params = {"inputFormat": "json", "outputFormat": "json"}
         if self.company_id:
@@ -129,6 +137,10 @@ class WFirmaClient:
                         timeout=DEFAULT_TIMEOUT,
                     )
             except RequestException as exc:
+                if creates and not isinstance(exc, ConnectTimeout):
+                    raise WFirmaUncertainError(
+                        f"Przerwane polaczenie z wFirma przy {action}: {exc}"
+                    ) from exc
                 if attempt >= MAX_RETRY_ATTEMPTS:
                     raise WFirmaError(f"Blad polaczenia z wFirma: {exc}") from exc
                 logger.warning(
@@ -140,6 +152,10 @@ class WFirmaClient:
                 continue
 
             # Sprawdz HTTP status
+            if response.status_code >= 500 and creates:
+                raise WFirmaUncertainError(
+                    f"wFirma HTTP {response.status_code} przy {action}"
+                )
             if response.status_code >= 500:
                 if attempt < MAX_RETRY_ATTEMPTS:
                     logger.warning(
@@ -162,7 +178,10 @@ class WFirmaClient:
             try:
                 result = response.json()
             except ValueError:
-                raise WFirmaError(
+                error_type = (
+                    WFirmaUncertainError if creates and response.ok else WFirmaError
+                )
+                raise error_type(
                     f"wFirma zwrocil nieprawidlowy JSON (HTTP {response.status_code})",
                     details={"body": response.text[:500]},
                 )

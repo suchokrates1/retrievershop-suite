@@ -521,8 +521,11 @@ def _sync_one_family(
     color_image_ids = _collect_color_image_ids(client, db, variants, alt_text=name)
 
     for product, size, offer in variants:
-        price_src = offer.price if offer is not None else "0.00"
-        price = str(Decimal(str(price_src)).quantize(Decimal("0.01")))
+        price = (
+            str(Decimal(str(offer.price)).quantize(Decimal("0.01")))
+            if offer is not None and offer.price
+            else None
+        )
         color = (product.color or "").strip() or None
         variation = upsert_variation(
             client,

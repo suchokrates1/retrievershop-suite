@@ -43,27 +43,6 @@ def test_get_order_packages_creates_new_shipment_without_mapping():
     save_state_value.assert_not_called()
 
 
-def test_get_order_packages_clears_broken_mapping_and_falls_back_to_creation():
-    load_state_value = Mock(return_value="sm-123")
-    save_state_value = Mock()
-    get_shipment_details = Mock(side_effect=RuntimeError("boom"))
-    create_allegro_shipment = Mock(return_value=[{"shipment_id": "ship-2"}])
-    logger = Mock()
-
-    result = get_order_packages_from_shipment_management(
-        "allegro_checkout-456",
-        load_state_value=load_state_value,
-        save_state_value=save_state_value,
-        get_shipment_details=get_shipment_details,
-        create_allegro_shipment=create_allegro_shipment,
-        logger=logger,
-    )
-
-    assert result == [{"shipment_id": "ship-2"}]
-    save_state_value.assert_called_once_with("sm_shipment:allegro_checkout-456", None)
-    create_allegro_shipment.assert_called_once_with("allegro_checkout-456", "checkout-456")
-
-
 def test_second_claim_does_not_create_shipment():
     create_allegro_shipment = Mock()
     logger = Mock()

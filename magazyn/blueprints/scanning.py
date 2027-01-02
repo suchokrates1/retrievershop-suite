@@ -25,6 +25,7 @@ from ..auth import login_required
 from ..models.printing import ScanLog
 from ..domain.products import find_by_barcode
 from ..services.scanning import (
+    AmbiguousBarcode,
     check_and_auto_pack,
     label_products,
     load_order_for_barcode,
@@ -62,10 +63,12 @@ def _check_and_auto_pack() -> dict | None:
         session.modified = True
     if result.flash_message:
         flash(result.flash_message, result.flash_category or 'info')
-    if result.progress is None:
-        return None
-    done, total = result.progress
-    return {"done": done, "total": total}
+    packing = {}
+    if result.progress is not None:
+        packing["done"], packing["total"] = result.progress
+    if result.blocked_message:
+        packing["blocked"] = result.blocked_message
+    return packing or None
 
 
 # ============================================================================
@@ -103,7 +106,7 @@ def barcode_scan():
     
     _log_scan('product', barcode, False, error_message="Nie znaleziono produktu")
     flash("Nie znaleziono produktu o podanym kodzie kreskowym", "error")
-    return ("", 400)
+    return jsonify({"error": "Nie znaleziono produktu o podanym kodzie kreskowym"}), 404
 
 
 @bp.route("/scan_barcode")
@@ -123,7 +126,13 @@ def label_barcode_scan():
     if not barcode:
         return ("", 400)
 
-    order_id, order_data = load_order_for_barcode(barcode)
+    try:
+        order_id, order_data = load_order_for_barcode(barcode)
+    except AmbiguousBarcode:
+        _log_scan('label', barcode, False, error_message="Kod pasuje do kilku paczek")
+        return jsonify({
+            "error": "Kod pasuje do kilku paczek. Zeskanuj inny kod z etykiety"
+        }), 409
     if not order_data:
         _log_scan('label', barcode, False, error_message="Nie znaleziono paczki")
         return jsonify({"error": "Nie znaleziono paczki dla zeskanowanej etykiety."}), 404

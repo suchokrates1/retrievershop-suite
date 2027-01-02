@@ -89,7 +89,7 @@ def test_barcode_scan(app_mod, client, login):
 
 def test_barcode_scan_invalid(app_mod, client, login):
     resp = client.post("/barcode_scan", json={"barcode": "999"})
-    assert resp.status_code == 400
+    assert resp.status_code == 404
     with client.session_transaction() as sess:
         msgs = sess.get("_flashes")
     assert any("Nie znaleziono" in m for _, m in msgs)
