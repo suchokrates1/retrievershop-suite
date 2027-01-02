@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import calendar
 import time
 from typing import Any, Optional
 
@@ -158,11 +159,15 @@ def parse_woo_order_to_data(order: dict) -> dict[str, Any]:
             }
         )
 
-    date_created = order.get("date_created_gmt") or order.get("date_created") or ""
+    created_gmt = order.get("date_created_gmt")
+    to_timestamp = calendar.timegm if created_gmt else time.mktime
     try:
         # 2026-07-20T10:00:00
-        ts = int(time.mktime(time.strptime(date_created[:19], "%Y-%m-%dT%H:%M:%S")))
-    except Exception:
+        created = time.strptime(
+            (created_gmt or order.get("date_created") or "")[:19], "%Y-%m-%dT%H:%M:%S"
+        )
+        ts = int(to_timestamp(created))
+    except (TypeError, ValueError, OverflowError):
         ts = int(time.time())
 
     return {

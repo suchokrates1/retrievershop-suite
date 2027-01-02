@@ -2,26 +2,18 @@
 
 from __future__ import annotations
 
+from .stats_endpoint import cached_stats
 from .stats_endpoint_context import (
     Message,
     Thread,
     _TELEMETRY,
-    _build_cache_key,
-    _cache_get,
-    _cache_set,
-    _endpoint_name,
     _fetch_orders,
-    _format_filters,
-    _parse_filters,
-    _record_telemetry,
-    _telemetry_stats,
     _to_ts,
     datetime,
     defaultdict,
     get_session,
     json,
     jsonify,
-    time,
     timezone,
 )
 
@@ -49,25 +41,9 @@ def stats_telemetry():
     )
 
 
-def stats_customer_support():
+@cached_stats("customer-support", sources=["db.threads", "db.messages"])
+def stats_customer_support(filters):
     """KPI obslugi klienta na bazie watkow i wiadomosci."""
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "customer-support|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
     start_dt = filters.date_from
     end_dt = filters.date_to
 
@@ -138,7 +114,7 @@ def stats_customer_support():
     median_response = sorted_response[response_samples // 2] if response_samples else 0.0
     p95_response = sorted_response[int(0.95 * (response_samples - 1))] if response_samples else 0.0
 
-    result = {
+    return {
         "summary": {
             "threads_total": len(threads),
             "unread_threads": unread_total,
@@ -157,45 +133,10 @@ def stats_customer_support():
         },
     }
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": result,
-        "errors": [],
-        "meta": {
-            "cache": "miss",
-            "telemetry": {},
-            "sources": ["db.threads", "db.messages"],
-        },
-    }
-    _cache_set(cache_key, payload)
 
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    return jsonify(payload)
-
-
-def stats_invoice_coverage():
+@cached_stats("invoice-coverage", sources=["db.orders"])
+def stats_invoice_coverage(filters):
     """KPI pokrycia faktur dla zamowien z want_invoice=true."""
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "invoice-coverage|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
     start_ts = _to_ts(filters.date_from)
     end_ts = _to_ts(filters.date_to)
 
@@ -224,7 +165,7 @@ def stats_invoice_coverage():
     coverage_pct = (invoiced_total / requested_total * 100) if requested_total else 0.0
     email_coverage_pct = (emailed_count / requested_total * 100) if requested_total else 0.0
 
-    result = {
+    return {
         "summary": {
             "orders_total": len(orders),
             "requested_total": requested_total,
@@ -244,22 +185,3 @@ def stats_invoice_coverage():
             for order in missing_orders[:50]
         ],
     }
-
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": result,
-        "errors": [],
-        "meta": {
-            "cache": "miss",
-            "telemetry": {},
-            "sources": ["db.orders"],
-        },
-    }
-    _cache_set(cache_key, payload)
-
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    return jsonify(payload)

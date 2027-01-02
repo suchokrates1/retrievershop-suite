@@ -189,8 +189,8 @@
         </span>
     </button>
 
-    <div class="pick-message is-error" role="alert" x-show="offline">
-        Brak połączenia z magazynem. Lista może być nieaktualna.
+    <div class="pick-message is-error" role="alert" x-show="problem">
+        <span id="picking-problem" x-text="problem"></span>
     </div>
 
     <!-- Ostatni skan -->
@@ -224,7 +224,6 @@
 {% block scripts %}
 <script>
 document.addEventListener('alpine:init', () => {
-    const CSRF_TOKEN = "{{ csrf_token() }}";
     const URLS = {
         list: "{{ url_for('picking.picking_items') }}",
         scan: "{{ url_for('picking.picking_scan') }}",
@@ -240,7 +239,7 @@ document.addEventListener('alpine:init', () => {
         message: '',
         messageType: 'info',
         voiceBlocked: false,
-        offline: false,
+        problem: '',
         // Skany ida po kolei; odswiezenie sprzed skanu nie moze nadpisac jego wyniku.
         _queue: Promise.resolve(),
         _pending: 0,
@@ -287,28 +286,18 @@ document.addEventListener('alpine:init', () => {
             this.repeat();
         },
 
-        async request(url, body) {
-            const response = await fetch(url, body === undefined ? {} : {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
-                body: JSON.stringify(body),
-            });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return response.json();
-        },
-
         // Zmiana listy na serwerze, a potem komunikat ekranowy i glosowy
         change(url, body, handle) {
             this._pending += 1;
             this._queue = this._queue.then(async () => {
                 try {
-                    const data = await this.request(url, body);
-                    this.offline = false;
+                    const data = await window.magazynApi.request(url, body);
+                    this.problem = '';
                     handle(data);
                 } catch (err) {
-                    this.offline = true;
-                    this.show('Nie zapisano. Spróbuj ponownie.', 'error');
-                    this.say('Błąd połączenia. Spróbuj ponownie.');
+                    this.problem = err.message;
+                    this.show('Nie zapisano', 'error');
+                    this.say('Nie zapisano. ' + err.message);
                 } finally {
                     this._pending -= 1;
                     this._version += 1;
@@ -382,12 +371,16 @@ document.addEventListener('alpine:init', () => {
             if (this._pending) return;
             const version = this._version;
             try {
-                const data = await this.request(URLS.list);
+                const data = await window.magazynApi.request(URLS.list);
                 if (this._pending || version !== this._version) return;
-                this.offline = false;
+                const recovered = this.problem;
+                this.problem = '';
                 const before = this.current?.key;
                 this.setItems(data.items);
-                if (this.current?.key === before) return;
+                if (this.current?.key === before) {
+                    if (recovered) this.say('Połączenie wróciło');
+                    return;
+                }
                 if (!before) {
                     this.say('Nowe zamówienie. Szukamy: ' + this.describe(this.current));
                 } else {
@@ -395,7 +388,10 @@ document.addEventListener('alpine:init', () => {
                         + (this.current ? 'Szukamy: ' + this.describe(this.current) : 'Wszystko zebrane'));
                 }
             } catch (err) {
-                this.offline = true;
+                // Raz, a nie przy kazdym odswiezeniu
+                if (this._pending || err.message === this.problem) return;
+                this.problem = err.message;
+                this.say('Lista może być nieaktualna. ' + err.message);
             }
         },
     }));

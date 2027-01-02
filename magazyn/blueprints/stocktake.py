@@ -87,7 +87,7 @@ def stocktake_new():
             if request.form.get("abandon", type=int) != active.id:
                 flash(
                     f"Remanent #{active.id} jest nadal otwarty. "
-                    "Kontynuuj go albo porzuc i zacznij nowy.",
+                    "Kontynuuj go albo porzuć i zacznij nowy.",
                     "warning",
                 )
                 return redirect(url_for("stocktake.stocktake_list"))
@@ -157,6 +157,7 @@ def stocktake_scan(stocktake_id):
         total_scanned=total_scanned,
         barcode_endpoint=url_for('stocktake.stocktake_barcode_scan', stocktake_id=stocktake_id),
         barcode_mode='product',
+        wake_lock_default=True,
     )
 
 
@@ -226,7 +227,7 @@ def _count_product(db, stocktake_id, ps, barcode):
 
     # Komunikat TTS
     if scanned > expected:
-        tts_message = f"{tts_name}. {scanned} z {expected}. Nadwyzka!"
+        tts_message = f"{tts_name}. {scanned} z {expected}. Nadwyżka!"
     elif scanned == expected:
         tts_message = f"{tts_name}. {scanned} z {expected}. OK"
     else:
@@ -277,7 +278,7 @@ def stocktake_undo(stocktake_id):
 
         last_item = stocktake_service.pop_last_scan(db, stocktake_id)
         if not last_item:
-            return jsonify({"error": "Brak skanow do cofniecia"}), 400
+            return jsonify({"error": "Brak skanów do cofnięcia"}), 400
 
         db.flush()
 
@@ -308,8 +309,8 @@ def stocktake_undo(stocktake_id):
 
         return jsonify({
             "success": True,
-            "message": f"Cofnieto skan: {product_name} {size} {color}",
-            "tts_message": f"Cofnieto. {tts_name}. {scanned} z {expected}",
+            "message": f"Cofnięto skan: {product_name} {size} {color}",
+            "tts_message": f"Cofnięto. {tts_name}. {scanned} z {expected}",
             "tts_name": tts_name,
             "scanned_qty": scanned,
             "expected_qty": expected,
@@ -330,7 +331,7 @@ def stocktake_finish(stocktake_id):
             return redirect(url_for("stocktake.stocktake_list"))
 
         if st.status != "in_progress":
-            flash("Ten remanent jest juz zamkniety.", "warning")
+            flash("Ten remanent jest już zamknięty.", "warning")
             report_url = url_for("stocktake.stocktake_report", stocktake_id=stocktake_id)
             if request.is_json:
                 return jsonify({"error": "Remanent nie jest aktywny", "redirect": report_url}), 400
@@ -403,18 +404,18 @@ def stocktake_apply(stocktake_id):
     with get_session() as db:
         st = db.query(Stocktake).filter_by(id=stocktake_id).with_for_update().first()
         if not st or st.status != "finished":
-            flash("Mozna aplikowac tylko zakonczony remanent.", "warning")
+            flash("Można zastosować tylko zakończony remanent.", "warning")
             return redirect(url_for("stocktake.stocktake_list"))
         if stocktake_service.has_untracked_scans(db, st):
             flash(
-                "Tego remanentu nie mozna zastosowac: ma skany bez zapisanego "
+                "Tego remanentu nie można zastosować: ma skany bez zapisanego "
                 "stanu z chwili liczenia. Zacznij nowy remanent.",
                 "danger",
             )
             return redirect(url_for("stocktake.stocktake_report", stocktake_id=stocktake_id))
         result = stocktake_service.apply_results(db, st, complete)
 
-    message = f"Zaktualizowano stany {result['updated']} produktow na podstawie remanentu."
+    message = f"Zaktualizowano stany {result['updated']} produktów na podstawie remanentu."
     if result["skipped"]:
         message += f" Bez zmian zostawiono {result['skipped']} nieskanowanych pozycji."
     flash(message, "success")

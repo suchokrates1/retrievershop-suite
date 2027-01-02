@@ -10,11 +10,11 @@ Centralizuje logike obliczania:
 
 import json as _json
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 import time
-from typing import Dict, List, Optional, Any
+from typing import Any, Callable, Dict, List, Optional
 from dataclasses import dataclass, field
 from sqlalchemy import desc
 from sqlalchemy import or_ as db_or
@@ -30,6 +30,21 @@ def _billing_settled(order: Any) -> bool:
     """Czy minal czas, w ktorym Allegro dolicza jeszcze oplate za wysylke."""
     date_add = getattr(order, "date_add", None)
     return bool(date_add) and time.time() - int(date_add) > BILLING_SETTLED_AFTER
+
+
+def months_in_period(start_ts: int, end_ts: int) -> Decimal:
+    """Ile miesiecy obejmuje okres; niepelny miesiac liczy sie dniami."""
+    moment, end = datetime.fromtimestamp(start_ts), datetime.fromtimestamp(end_ts)
+    months = Decimal("0")
+    while moment < end:
+        month_start = moment.replace(day=1, hour=0, minute=0, second=0)
+        next_month = (month_start + timedelta(days=32)).replace(day=1)
+        covered = min(end, next_month) - moment
+        months += Decimal(covered.total_seconds()) / Decimal(
+            (next_month - month_start).total_seconds()
+        )
+        moment = next_month
+    return months
 
 
 def _decimal_or_none(value: Any) -> Optional[Decimal]:
@@ -792,6 +807,8 @@ class FinancialCalculator:
         include_fixed_costs: bool = True,
         access_token: Optional[str] = None,
         trace_label: Optional[str] = None,
+        order_filter: Optional[Callable[[Any], bool]] = None,
+        fixed_cost_months: Optional[Decimal] = None,
     ) -> PeriodSummary:
         """
         Generuje podsumowanie finansowe za okres.
@@ -801,7 +818,9 @@ class FinancialCalculator:
             end_timestamp: Koniec okresu (Unix timestamp)
             include_fixed_costs: Czy odejmowac koszty stale
             access_token: Token Allegro do pobierania rzeczywistych oplat
-            
+            order_filter: Ktore zamowienia liczyc (domyslnie wszystkie)
+            fixed_cost_months: Ile miesiecy kosztow stalych (domyslnie z dlugosci okresu)
+
         Returns:
             PeriodSummary z pelnym podsumowaniem
         """
@@ -846,6 +865,7 @@ class FinancialCalculator:
             order
             for order in orders
             if latest_statuses.get(order.order_id) not in STATS_EXCLUDED_STATUSES
+            and (order_filter is None or order_filter(order))
         ]
         orders_query_ms = (time.perf_counter() - orders_query_started_at) * 1000
 
@@ -863,7 +883,8 @@ class FinancialCalculator:
             for order_id, partial in load_partial_returns(
                 self.db, start_timestamp, end_timestamp
             ).items()
-            if (partial.order.payment_done or 0) > 0 or partial.order.payment_method_cod
+            if ((partial.order.payment_done or 0) > 0 or partial.order.payment_method_cod)
+            and (order_filter is None or order_filter(partial.order))
         }
         orders += [partial.order for partial in partial_returns.values()]
         products_sold += sum(p.kept_quantity for p in partial_returns.values())
@@ -886,6 +907,7 @@ class FinancialCalculator:
             ret
             for ret in returns_in_period
             if return_statuses.get(ret.order_id) not in STATS_EXCLUDED_STATUSES
+            and (order_filter is None or order_filter(ret.order))
         ]
         returns_query_ms = (time.perf_counter() - returns_query_started_at) * 1000
         returns_count = len(returns_in_period)
@@ -989,11 +1011,14 @@ class FinancialCalculator:
         if include_fixed_costs:
             fixed_costs_started_at = time.perf_counter()
             fc_query = self.db.query(FixedCost).filter(FixedCost.is_active.is_(True)).all()
+            if fixed_cost_months is None:
+                fixed_cost_months = months_in_period(start_timestamp, end_timestamp)
             for fc in fc_query:
-                fixed_costs += Decimal(str(fc.amount))
+                amount = (Decimal(str(fc.amount)) * fixed_cost_months).quantize(Decimal("0.01"))
+                fixed_costs += amount
                 fixed_costs_list.append({
                     'name': fc.name,
-                    'amount': float(fc.amount)
+                    'amount': float(amount)
                 })
             logger.info(
                 "Profit period summary fixed costs loaded: trace=%s count=%s total=%s elapsed_ms=%.1f",

@@ -1,7 +1,4 @@
 {% extends "base.html" %}
-{% block page_vars %}
-{% set full_width = True %}
-{% endblock %}
 {% block content %}
 <div id="page-content" class="container mx-auto mt-6"
      x-data="tiptopReorderSettings({ open: {{ 'true' if open_settings else 'false' }}, searchUrl: '{{ url_for('tiptop.search_products') }}' })">

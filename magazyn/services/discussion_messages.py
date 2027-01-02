@@ -13,7 +13,6 @@ from ..config import settings
 from ..db import get_session
 from ..domain.discussions import parse_iso_timestamp, serialize_dt, thread_payload
 from ..models.messages import Message, Thread
-from ..socketio_extension import broadcast_new_message
 
 logger = logging.getLogger(__name__)
 
@@ -185,15 +184,13 @@ def _cache_sent_message(thread_id: str, content: str, response: dict, username: 
                 thread.read = True
                 db.flush()
 
-                payload = {
+                return {
                     "id": new_message.id,
                     "author": new_message.author,
                     "content": new_message.content,
                     "created_at": serialize_dt(new_message.created_at),
                     "thread": thread_payload(thread, last_message=new_message),
                 }
-                broadcast_new_message(thread_id, payload)
-                return payload
     except Exception as exc:
         log.warning("Nie udało się zapisać wiadomości w cache: %s", exc)
 

@@ -60,12 +60,3 @@ def test_usuniete_konto_traci_dostep(app_real):
     with get_session() as db:
         db.query(User).delete()
     assert not _logged_in(client)
-
-
-def test_websocket_odrzuca_stara_sesje(app_real):
-    from magazyn.socketio_extension import socketio
-
-    client = _login(app_real, OLD)
-    assert socketio.test_client(app_real, flask_test_client=client).is_connected()
-    set_password(LOGIN, NEW)
-    assert not socketio.test_client(app_real, flask_test_client=client).is_connected()

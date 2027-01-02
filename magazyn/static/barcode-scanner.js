@@ -74,6 +74,52 @@
 
     window.magazynVoice = { speak, pieces };
 
+    // Zadania ida po kolei: stan pakowania jest w ciasteczku sesji, wiec dwa
+    // rownoczesne skany nadpisalyby sobie nawzajem licznik.
+    let lastRequest = Promise.resolve();
+    const enqueue = (task) => {
+        const run = lastRequest.then(task);
+        lastRequest = run.catch(() => {});
+        return run;
+    };
+
+    const REQUEST_TIMEOUT_MS = 20000;
+
+    // Blad z trescia do wypowiedzenia; unknownCode tylko wtedy, gdy serwer nie zna kodu
+    const requestError = (message, unknownCode) => Object.assign(new Error(message), { unknownCode });
+
+    // body === undefined: odczyt; retry: co ma zrobic czlowiek, gdy sie nie udalo
+    const request = async (url, body, { csrfToken, retry = 'Spróbuj ponownie' } = {}) => {
+        const token = csrfToken || document.getElementById('barcode-csrf-token')?.value || '';
+        let response;
+        try {
+            response = await fetch(url, {
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+                ...(body === undefined ? {} : {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
+                    body: JSON.stringify(body)
+                })
+            });
+        } catch (error) {
+            throw requestError(`Brak połączenia. ${retry}`, false);
+        }
+        const data = await response.json().catch(() => null);
+        if (response.ok && data) {
+            return data;
+        }
+        if (data && data.error) {
+            throw requestError(data.error, response.status === 404);
+        }
+        // Strona logowania albo odrzucony token formularza
+        const sessionLost = response.redirected || [400, 401, 403].includes(response.status);
+        throw requestError(
+            sessionLost ? 'Sesja wygasła. Zaloguj się ponownie' : `Błąd serwera. ${retry}`, false
+        );
+    };
+
+    window.magazynApi = { enqueue, request };
+
     const focusScannerInput = (input) => {
         if (!input) {
             return;
@@ -146,9 +192,6 @@
     };
 
     const UNKNOWN_CODE_SPEECH = 'Nie rozpoznano. Zeskanuj ponownie';
-    const OFFLINE_MESSAGE = 'Brak połączenia. Zeskanuj ponownie';
-    const SESSION_MESSAGE = 'Sesja wygasła. Zaloguj się ponownie';
-    const SERVER_ERROR_MESSAGE = 'Błąd serwera. Zeskanuj ponownie';
 
     const showError = (message, speech) => {
         const errorMessage = message || SCAN_ERROR_MESSAGE;
@@ -157,37 +200,9 @@
         speak(speech || errorMessage);
     };
 
-    // Blad z trescia do wypowiedzenia; unknownCode tylko wtedy, gdy serwer nie zna kodu
-    const scanError = (message, unknownCode) => Object.assign(new Error(message), { unknownCode });
-
-    const fetchBarcode = async (endpoint, barcode, csrfToken) => {
-        let response;
-        try {
-            response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrfToken || ''
-                },
-                body: JSON.stringify({ barcode })
-            });
-        } catch (error) {
-            throw scanError(OFFLINE_MESSAGE, false);
-        }
-        const data = await response.json().catch(() => null);
-        if (response.ok && data) {
-            return data;
-        }
-        if (response.status === 404) {
-            throw scanError(SCAN_ERROR_MESSAGE, true);
-        }
-        if (data && data.error) {
-            throw scanError(data.error, false);
-        }
-        // Strona logowania albo odrzucony token formularza
-        const sessionLost = response.redirected || [400, 401, 403].includes(response.status);
-        throw scanError(sessionLost ? SESSION_MESSAGE : SERVER_ERROR_MESSAGE, false);
-    };
+    const fetchBarcode = (endpoint, barcode, csrfToken) => (
+        request(endpoint, { barcode }, { csrfToken, retry: 'Zeskanuj ponownie' })
+    );
 
     const detectBarcodeType = (barcode) => {
         // EAN-13: 13 cyfr i zaczyna się od "69"
@@ -251,29 +266,28 @@
             }
         };
 
-        const tryNext = (index) => {
-            if (index >= endpoints.length) {
+        const scan = async () => {
+            try {
+                for (const { url, asLabel } of endpoints) {
+                    try {
+                        showSuccess(await fetchBarcode(url, barcode, csrfToken), asLabel);
+                        return;
+                    } catch (error) {
+                        if (!error.unknownCode) {
+                            throw error;
+                        }
+                    }
+                }
                 showError(SCAN_ERROR_MESSAGE, UNKNOWN_CODE_SPEECH);
                 document.dispatchEvent(new CustomEvent('barcode:failed', { detail: { barcode } }));
-                resetInput();
-                return;
-            }
-
-            const { url, asLabel } = endpoints[index];
-            fetchBarcode(url, barcode, csrfToken).then((data) => {
-                showSuccess(data, asLabel);
-                resetInput();
-            }, (error) => {
-                if (error.unknownCode) {
-                    tryNext(index + 1);
-                    return;
-                }
+            } catch (error) {
                 showError(error.message);
+            } finally {
                 resetInput();
-            });
+            }
         };
 
-        tryNext(0);
+        enqueue(scan);
     };
 
     // Global barcode scanner detector - detects fast keyboard input from BT scanners

@@ -47,6 +47,19 @@ def _run_fake_pdf(texts, monkeypatch):
     return df
 
 
+def test_numer_pozycji_ze_spacja_i_bez(monkeypatch):
+    def entry(number, name):
+        return (
+            f"{number}{name} czarny 3,000 szt. 100,00 0 90,00 23% 300,00 69,00 369,00\n"
+            "Wariant: XL Kod kreskowy: 1234567890123"
+        )
+
+    for gap in ("", " "):
+        text = entry("1" + gap, "Szelki na obwod\n60 cm") + "\n" + entry("2" + gap, "Pas")
+        df = _run_fake_pdf([text], monkeypatch)
+        assert list(df["Nazwa"]) == ["Szelki na obwod 60 cm", "Pas"]
+
+
 def test_parse_tiptop_invoice_extra_spaces(monkeypatch):
     lines = [
         "1Szelki Extra  ",

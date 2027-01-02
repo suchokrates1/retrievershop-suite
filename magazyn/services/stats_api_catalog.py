@@ -2,60 +2,31 @@
 
 from __future__ import annotations
 
+from .stats_endpoint import cached_stats
 from .stats_endpoint_context import (
     AllegroOffer,
     AllegroPriceHistory,
     Order,
     OrderProduct,
     PriceReportItem,
-    _build_cache_key,
-    _cache_get,
-    _cache_set,
-    _endpoint_name,
     _export_table,
     _fetch_orders,
-    _format_filters,
-    _json_error,
-    _parse_filters,
-    _record_telemetry,
-    _telemetry_stats,
     _to_ts,
     case,
     datetime,
     defaultdict,
     func,
     get_session,
-    jsonify,
     or_,
-    request,
-    time,
-    timezone,
 )
 
 
-def stats_products():
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    export_format = (request.args.get("format") or "").strip().lower()
-    if export_format and export_format not in {"csv", "xlsx"}:
-        return _json_error("INVALID_EXPORT_FORMAT", "Dozwolone formaty eksportu: csv, xlsx")
-
-    cache_key = "products|" + _build_cache_key(filters)
-    if not export_format:
-        cached_payload = _cache_get(cache_key)
-        if cached_payload is not None:
-            endpoint = _endpoint_name(cache_key)
-            response_ms = _record_telemetry(endpoint, "hit", started_at)
-            cached = dict(cached_payload)
-            cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-            cached["meta"] = dict(cached.get("meta") or {})
-            cached["meta"]["cache"] = "hit"
-            cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-            return jsonify(cached)
-
+@cached_stats(
+    "products",
+    sources=["db.orders", "db.order_products"],
+    export=True,
+)
+def stats_products(filters, *, export_format):
     start_ts = _to_ts(filters.date_from)
     end_ts = _to_ts(filters.date_to)
 
@@ -119,55 +90,21 @@ def stats_products():
     if export_format:
         return _export_table(result_rows, "stats-products", export_format)
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": {
-            "rows": result_rows,
-            "summary": {
-                "items": len(result_rows),
-                "total_revenue": round(sum(r["revenue_gross"] for r in result_rows), 2),
-            },
+    return {
+        "rows": result_rows,
+        "summary": {
+            "items": len(result_rows),
+            "total_revenue": round(sum(r["revenue_gross"] for r in result_rows), 2),
         },
-        "meta": {
-            "confidence": "medium",
-            "sources": ["db.orders", "db.order_products"],
-            "cache": "miss",
-            "telemetry": {},
-        },
-        "errors": [],
     }
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    _cache_set(cache_key, payload)
-    return jsonify(payload)
 
 
-def stats_competition():
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    export_format = (request.args.get("format") or "").strip().lower()
-    if export_format and export_format not in {"csv", "xlsx"}:
-        return _json_error("INVALID_EXPORT_FORMAT", "Dozwolone formaty eksportu: csv, xlsx")
-
-    cache_key = "competition|" + _build_cache_key(filters)
-    if not export_format:
-        cached_payload = _cache_get(cache_key)
-        if cached_payload is not None:
-            endpoint = _endpoint_name(cache_key)
-            response_ms = _record_telemetry(endpoint, "hit", started_at)
-            cached = dict(cached_payload)
-            cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-            cached["meta"] = dict(cached.get("meta") or {})
-            cached["meta"]["cache"] = "hit"
-            cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-            return jsonify(cached)
-
+@cached_stats(
+    "competition",
+    sources=["db.price_report_items", "db.allegro_price_history"],
+    export=True,
+)
+def stats_competition(filters, *, export_format):
     start_ts = _to_ts(filters.date_from)
     end_ts = _to_ts(filters.date_to)
     start_dt = datetime.fromtimestamp(start_ts)
@@ -245,50 +182,17 @@ def stats_competition():
     if export_format:
         return _export_table(rows, "stats-competition", export_format)
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": {
-            "rows": rows,
-            "summary": {
-                "offers": len(rows),
-                "avg_position": round(sum(r["our_position"] for r in rows) / len(rows), 2) if rows else 0,
-            },
+    return {
+        "rows": rows,
+        "summary": {
+            "offers": len(rows),
+            "avg_position": round(sum(r["our_position"] for r in rows) / len(rows), 2) if rows else 0,
         },
-        "meta": {
-            "confidence": "medium",
-            "sources": ["db.price_report_items", "db.allegro_price_history"],
-            "cache": "miss",
-            "telemetry": {},
-        },
-        "errors": [],
     }
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    _cache_set(cache_key, payload)
-    return jsonify(payload)
 
 
-def stats_offer_publication_history():
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "offer-publication-history|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
+@cached_stats("offer-publication-history", sources=["db.allegro_offers", "db.allegro_price_history"])
+def stats_offer_publication_history(filters):
     start_str = filters.date_from.strftime("%Y-%m-%d")
     end_str = filters.date_to.strftime("%Y-%m-%d")
 
@@ -415,32 +319,14 @@ def stats_offer_publication_history():
     for info in offers_map.values():
         status_breakdown[str(info.get("publication_status") or "UNKNOWN")] += 1
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": {
-            "summary": {
-                "offers_total": len(offers_map),
-                "offers_with_history": len(per_offer),
-                "offers_with_price_change": len(changed_offers),
-                "price_change_events_total": int(sum(item["change_events"] for item in changed_offers)),
-            },
-            "publication_status": dict(status_breakdown),
-            "daily_series": daily_series,
-            "top_changed_offers": changed_offers[:12],
+    return {
+        "summary": {
+            "offers_total": len(offers_map),
+            "offers_with_history": len(per_offer),
+            "offers_with_price_change": len(changed_offers),
+            "price_change_events_total": int(sum(item["change_events"] for item in changed_offers)),
         },
-        "meta": {
-            "confidence": "medium",
-            "sources": ["db.allegro_offers", "db.allegro_price_history"],
-            "cache": "miss",
-            "telemetry": {},
-        },
-        "errors": [],
+        "publication_status": dict(status_breakdown),
+        "daily_series": daily_series,
+        "top_changed_offers": changed_offers[:12],
     }
-
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    _cache_set(cache_key, payload)
-    return jsonify(payload)

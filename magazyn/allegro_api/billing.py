@@ -1,6 +1,7 @@
 """
 Billing Allegro API - wpisy billingowe i podsumowania.
 """
+from datetime import datetime, timedelta
 from decimal import Decimal
 import logging
 import time
@@ -23,6 +24,7 @@ def fetch_billing_entries(
     occurred_at_gte: Optional[str] = None,
     occurred_at_lte: Optional[str] = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> dict:
     """
     Pobierz wpisy billingowe z Allegro API.
@@ -70,6 +72,8 @@ def fetch_billing_entries(
     }
     
     params = {"limit": limit}
+    if offset:
+        params["offset"] = offset
     
     if order_id:
         params["order.id"] = order_id
@@ -97,6 +101,36 @@ def fetch_billing_entries(
     )
     
     return response.json()
+
+
+BILLING_PAGE_SIZE = 100
+
+
+def fetch_all_billing_entries(access_token: str, **filters) -> list[dict]:
+    """Wszystkie wpisy pasujace do filtrow, strona po stronie."""
+    entries: list[dict] = []
+    while True:
+        page = fetch_billing_entries(
+            access_token, limit=BILLING_PAGE_SIZE, offset=len(entries), **filters
+        ).get("billingEntries", [])
+        entries += page
+        if len(page) < BILLING_PAGE_SIZE:
+            return entries
+
+
+def billing_period(date_from: datetime, date_to: datetime) -> tuple[str, str]:
+    """Granice okresu dla API: lokalne daty ze strefa, ``date_to`` juz poza okresem."""
+    last = date_to - timedelta(seconds=1)
+    return date_from.astimezone().isoformat(), last.astimezone().isoformat()
+
+
+def _local_day(occurred_at: str) -> str:
+    """Dzien w polskim czasie. Allegro podaje UTC, wiec polnoc to jeszcze wczoraj."""
+    try:
+        moment = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+    except ValueError:
+        return "?"
+    return moment.astimezone().strftime("%Y-%m-%d")
 
 
 def fetch_billing_types(access_token: str) -> list:
@@ -242,8 +276,7 @@ def get_order_billing_summary(
     started_at = time.perf_counter()
     
     try:
-        data = fetch_billing_entries(access_token, order_id=order_id)
-        entries = data.get("billingEntries", [])
+        entries = fetch_all_billing_entries(access_token, order_id=order_id)
         result["entries"] = entries
         
         for entry in entries:
@@ -300,11 +333,6 @@ def get_order_billing_summary(
             else:
                 if amount < 0:
                     result["other_fees"] += abs(amount)
-                    result["fee_details"].append({
-                        "type_id": type_id,
-                        "name": type_name,
-                        "amount": abs(amount),
-                    })
         
         result["total_fees"] = (
             result["commission"] +
@@ -401,14 +429,12 @@ def get_period_ads_cost(
     }
     
     try:
-        data = fetch_billing_entries(
+        entries = fetch_all_billing_entries(
             access_token,
             type_ids=["NSP"],
             occurred_at_gte=occurred_at_gte,
             occurred_at_lte=occurred_at_lte,
-            limit=100,
         )
-        entries = data.get("billingEntries", [])
         result["entries"] = entries
         result["entries_count"] = len(entries)
         
@@ -422,11 +448,8 @@ def get_period_ads_cost(
             
             if amount < 0:
                 result["total_cost"] += abs(amount)
-                # Dzienny rozklad - data z pola occurredAt
-                occurred_at = entry.get("occurredAt", "")
-                date_str = occurred_at[:10] if len(occurred_at) >= 10 else "?"
                 result["daily_costs"].append({
-                    "date": date_str,
+                    "date": _local_day(entry.get("occurredAt") or ""),
                     "amount": abs(amount),
                 })
         
@@ -436,6 +459,7 @@ def get_period_ads_cost(
         result["success"] = True
         
     except Exception as e:
+        logger.warning("Nie pobrano kosztow Allegro Ads: %s", e)
         result["error"] = str(e)
     
     return result

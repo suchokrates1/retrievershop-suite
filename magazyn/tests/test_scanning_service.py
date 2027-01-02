@@ -118,7 +118,6 @@ def test_check_and_auto_pack_packs_single_product_order(app):
         result = check_and_auto_pack(scan_state, now=105.0)
 
     assert result.status == "packed"
-    assert result.flash_category == "success"
     assert "last_product_scan" not in scan_state
     assert "last_label_scan" not in scan_state
     assert "scanned_products_for_order" not in scan_state
@@ -143,7 +142,6 @@ def test_check_and_auto_pack_respects_quantity_and_ignores_duplicate_scan(app):
 
     assert first_result.status == "partial"
     assert duplicate_result.status == "partial"
-    assert first_result.flash_message == "Zeskanowano 1/2 produktów"
     assert scan_state["scanned_products_for_order"]["ORD-QTY"]["counts"] == {str(product_size_id): 1}
     assert _latest_status(app, "ORD-QTY") == "wydrukowano"
 

@@ -12,6 +12,7 @@ from sqlalchemy import desc
 from ..db import get_session
 from ..models.orders import OrderStatusLog
 from .agent_state import read_state, write_state
+from .shipment_errors import record_shipment_error
 
 # Odstep przed druga i kazda nastepna proba. Chwilowa awaria przewoznika
 # nie moze zuzyc wszystkich prob w kilka minut.
@@ -23,6 +24,7 @@ def set_print_error_status(
     notes: str,
     logger: logging.Logger,
     *,
+    error_type: str = "unexpected",
     now: datetime | None = None,
 ) -> None:
     """Ustaw status blad_druku i policz nieudana probe, bez przerywania petli.
@@ -44,6 +46,7 @@ def set_print_error_status(
                 last_status = _latest_status(db, order_id)
             if last_status is not None and last_status.status == "blad_druku":
                 _count_attempt(db, last_status, now or datetime.now())
+                record_shipment_error(db, order_id, error_type, notes)
     except Exception:
         logger.warning(
             "Nie udalo sie ustawic blad_druku dla %s", order_id, exc_info=True

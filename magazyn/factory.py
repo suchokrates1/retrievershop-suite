@@ -35,7 +35,6 @@ from .stats import bp as stats_bp
 from .integration_proxy import bp as integration_proxy_bp
 from .blueprints import picking_bp, scanning_bp, stocktake_bp, customer_order_bp, fixed_costs_bp
 from .price_reports import bp as price_reports_bp
-from .socketio_extension import socketio
 from .csrf_extension import csrf
 from .auth import drop_stale_login
 from .db import configure_engine, create_default_user_if_needed
@@ -191,16 +190,6 @@ def create_app(config: Optional[Mapping[str, Any]] = None) -> Flask:
 
     _register_shutdown_hook()
 
-    # Initialize SocketIO with threading (matches gunicorn sync worker class)
-    socketio.init_app(
-        app, 
-        cors_allowed_origins="*", 
-        async_mode='threading',
-        manage_session=False,  # Don't manage sessions (Flask handles this)
-        engineio_logger=False,  # Reduce log spam
-        logger=False
-    )
-
     @app.after_request
     def apply_security_headers(response):
         """Attach security headers to every response."""
@@ -208,10 +197,10 @@ def create_app(config: Optional[Mapping[str, Any]] = None) -> Flask:
         csp = (
             "default-src 'self'; "
             "img-src 'self' https://retrievershop.pl data: blob:; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdn.socket.io https://cdn.tailwindcss.com https://static.cloudflareinsights.com; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdn.tailwindcss.com https://static.cloudflareinsights.com; "
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
             "font-src 'self' https://cdn.jsdelivr.net data:; "
-            "connect-src 'self' https://cloudflareinsights.com https://cdn.jsdelivr.net https://cdn.socket.io wss: ws:; "
+            "connect-src 'self' https://cloudflareinsights.com https://cdn.jsdelivr.net; "
             "object-src 'self'; "
             "base-uri 'self'; "
             "frame-ancestors 'self'"

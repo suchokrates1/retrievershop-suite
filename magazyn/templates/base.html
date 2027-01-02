@@ -46,7 +46,6 @@
     {% if full_width is not defined %}
         {% set full_width = False %}
     {% endif %}
-    {% block page_vars %}{% endblock %}
     <div class="page-wrapper flex flex-col min-h-screen">
     <div x-data="{ menuOpen: false }" x-effect="document.body.classList.toggle('menu-open', menuOpen)">
     <nav class="navbar bg-base-300 fixed top-0 left-0 right-0 z-50">
@@ -236,13 +235,8 @@
          data-barcode-error="{{ barcode_error_message|default('Nie znaleziono produktu o podanym kodzie kreskowym.') }}">
     </div>
 
-    <script src="{{ url_for('static', filename='barcode-scanner.js') }}?v=20261227b"></script>
+    <script src="{{ url_for('static', filename='barcode-scanner.js') }}?v=20270102"></script>
     
-    <!-- Socket.IO for real-time features -->
-    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js" 
-            integrity="sha384-/KNQL8Nu5gCHLqwqfQjA689Hhoqgi2S84SNUxC3roTe4EhJ9AfLkp8QiQcU8AMzI" 
-            crossorigin="anonymous"></script>
-
     <script>
     // Rejestracja komponentow Alpine
     document.addEventListener('alpine:init', () => {

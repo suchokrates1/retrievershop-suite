@@ -170,12 +170,12 @@ class OrderDetailBuilder:
                     }
                 result["fee_details"] = [
                     {
-                        "label": "WooPayments",
+                        "name": "Operator platnosci",
                         "amount": float(result["commission"]),
                         "source": snapshot.get("payment_fee_source"),
                     },
                     {
-                        "label": "InPost (sprzedawca)",
+                        "name": "InPost (sprzedawca)",
                         "amount": float(result["shipping_fee"]),
                         "source": snapshot.get("shipping_source"),
                     },

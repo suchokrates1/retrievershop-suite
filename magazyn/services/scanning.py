@@ -43,8 +43,6 @@ class AutoPackResult:
 
     status: str
     order_id: str | None = None
-    flash_message: str | None = None
-    flash_category: str | None = None
     state_modified: bool = False
     # (spakowane, wszystkie) - tylko gdy ten skan trafil w brakujaca sztuke
     progress: tuple[int, int] | None = None
@@ -224,8 +222,6 @@ def check_and_auto_pack(
             return AutoPackResult(
                 status="no_required_products",
                 order_id=order_id,
-                flash_message=UNRESOLVED_ITEM_MESSAGE if has_unresolved else None,
-                flash_category="warning",
                 blocked_message=UNRESOLVED_ITEM_MESSAGE if has_unresolved else None,
             )
 
@@ -238,8 +234,6 @@ def check_and_auto_pack(
             return AutoPackResult(
                 status="product_mismatch",
                 order_id=order_id,
-                flash_message="Zeskanowany produkt nie należy do tej paczki!",
-                flash_category="warning",
             )
 
         tracked_orders = scan_state.get("scanned_products_for_order") or {}
@@ -272,8 +266,6 @@ def check_and_auto_pack(
             return AutoPackResult(
                 status="partial",
                 order_id=order_id,
-                flash_message=f"Zeskanowano {scanned_total}/{required_total} produktów",
-                flash_category="info",
                 state_modified=state_modified,
                 progress=progress,
             )
@@ -283,8 +275,6 @@ def check_and_auto_pack(
             return AutoPackResult(
                 status="unresolved_items",
                 order_id=order_id,
-                flash_message=UNRESOLVED_ITEM_MESSAGE,
-                flash_category="warning",
                 state_modified=state_modified,
                 progress=progress,
                 blocked_message=UNRESOLVED_ITEM_MESSAGE,
@@ -302,8 +292,6 @@ def check_and_auto_pack(
         return AutoPackResult(
             status="packed",
             order_id=order_id,
-            flash_message=f"Spakowano zamówienie {order_id}!",
-            flash_category="success",
             state_modified=True,
             progress=(required_total, required_total),
         )

@@ -12,7 +12,6 @@ from flask import (
     render_template,
     request,
     url_for,
-    flash,
     jsonify,
     session,
     current_app,
@@ -61,8 +60,6 @@ def _check_and_auto_pack() -> dict | None:
     result = check_and_auto_pack(session, log=current_app.logger)
     if result.state_modified:
         session.modified = True
-    if result.flash_message:
-        flash(result.flash_message, result.flash_category or 'info')
     packing = {}
     if result.progress is not None:
         packing["done"], packing["total"] = result.progress
@@ -101,11 +98,9 @@ def barcode_scan():
         
         packing = _check_and_auto_pack()
         
-        flash(f'Znaleziono produkt: {result["short_name"]}')
         return jsonify({**result, "packing": packing})
     
     _log_scan('product', barcode, False, error_message="Nie znaleziono produktu")
-    flash("Nie znaleziono produktu o podanym kodzie kreskowym", "error")
     return jsonify({"error": "Nie znaleziono produktu o podanym kodzie kreskowym"}), 404
 
 

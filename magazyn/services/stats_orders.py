@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import func
 
 from ..models.orders import Order, OrderProduct
+from ..models.returns import Return
 from ..status_config import STATS_EXCLUDED_STATUSES
 from .order_status import latest_statuses_map
 from .stats_support import StatsFilters, to_ts
@@ -79,6 +80,26 @@ def fetch_orders(db: Any, filters: StatsFilters, start_ts: int, end_ts: int) -> 
     return exclude_cancelled_orders(db, orders)
 
 
+def returned_orders_count(db: Any, order_ids) -> int:
+    """Ile zamowien ma zwrot. Dwa zwroty jednego zamowienia to nadal jedno."""
+    if not order_ids:
+        return 0
+    return (
+        db.query(func.count(func.distinct(Return.order_id)))
+        .filter(Return.order_id.in_(order_ids), Return.status != "cancelled")
+        .scalar()
+        or 0
+    )
+
+
+def order_matches(order: Order, filters: StatsFilters) -> bool:
+    """Ten sam filtr platformy i platnosci co w ``fetch_orders``, dla jednego zamowienia."""
+    return (
+        filters.platform in ("all", order.platform)
+        and bool(filter_orders_by_payment([order], filters.payment_type))
+    )
+
+
 def bucket_key(ts: int, granularity: str) -> str:
     dt = datetime.fromtimestamp(ts)
     if granularity == "week":
@@ -104,7 +125,9 @@ __all__ = [
     "fetch_orders",
     "filter_orders_by_payment",
     "is_cod",
+    "order_matches",
     "order_products_map",
     "order_revenue",
     "period_offsets",
+    "returned_orders_count",
 ]

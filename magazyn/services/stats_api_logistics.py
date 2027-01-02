@@ -2,54 +2,25 @@
 
 from __future__ import annotations
 
+from .stats_endpoint import cached_stats
 from .stats_endpoint_context import (
     OrderStatusLog,
     _build_alerts,
-    _build_cache_key,
-    _cache_get,
-    _cache_set,
     _carrier_label,
     _delivery_method_label,
-    _endpoint_name,
     _fetch_orders,
-    _format_filters,
     _group_logistics_rows,
-    _parse_filters,
-    _record_telemetry,
-    _telemetry_stats,
     _to_ts,
     datetime,
     defaultdict,
     get_session,
-    jsonify,
-    time,
-    timedelta,
-    timezone,
 )
 
 
-def stats_logistics():
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "logistics|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
+@cached_stats("logistics", sources=["db.orders", "db.order_status_logs"])
+def stats_logistics(filters):
     start_ts = _to_ts(filters.date_from)
     end_ts = _to_ts(filters.date_to)
-    start_dt = datetime.fromtimestamp(start_ts)
-    end_dt = datetime.fromtimestamp(end_ts)
 
     start_statuses = {"spakowano", "wyslano"}
     end_statuses = {"dostarczono"}
@@ -57,17 +28,13 @@ def stats_logistics():
     with get_session() as db:
         orders = _fetch_orders(db, filters, start_ts, end_ts)
         order_ids = [o.order_id for o in orders]
-        orders_map = {o.order_id: o for o in orders}
 
         logs = []
         if order_ids:
             logs = (
                 db.query(OrderStatusLog)
-                .filter(
-                    OrderStatusLog.order_id.in_(order_ids),
-                    OrderStatusLog.timestamp >= start_dt,
-                    OrderStatusLog.timestamp < end_dt,
-                )
+                # Bez granicy okresu: paczka z ostatnich dni dochodzi juz po nim
+                .filter(OrderStatusLog.order_id.in_(order_ids))
                 .order_by(OrderStatusLog.timestamp.asc(), OrderStatusLog.id.asc())
                 .all()
             )
@@ -144,8 +111,10 @@ def stats_logistics():
             lead_time_by_order[order_id] = lead_hours
 
         shipped_total = sum(1 for o in orders if o.delivery_package_nr)
-        delivered_total = sum(1 for oid in ship_end.keys() if oid in orders_map)
-        in_transit = max(shipped_total - delivered_total, 0)
+        delivered_total = len(ship_end)
+        in_transit = sum(
+            1 for o in orders if o.delivery_package_nr and o.order_id not in ship_end
+        )
 
         by_carrier_raw: dict[str, dict[str, object]] = defaultdict(
             lambda: {"carrier": "", "shipped_total": 0, "delivered_total": 0, "lead_times": []}
@@ -196,50 +165,34 @@ def stats_logistics():
 
     alerts = _build_alerts(lead_time_hours=float(avg_lead))
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": {
-            "summary": {
-                "shipped_total": shipped_total,
-                "delivered_total": delivered_total,
-                "in_transit": in_transit,
-                "avg_lead_time_hours": round(avg_lead, 2),
-                "p95_lead_time_hours": round(p95_lead, 2),
-                "on_time_rate_48h": round(on_time_rate, 2),
-            },
-            "status_events": dict(status_counts),
-            "funnel": [
-                {"status": s, "count": status_counts.get(s, 0)}
-                for s in ["wydrukowano", "spakowano", "wyslano", "dostarczono"]
-            ],
-            "error_counts": {
-                "blad_druku": status_counts.get("blad_druku", 0),
-                "problem_z_dostawa": status_counts.get("problem_z_dostawa", 0),
-                "zwrot": status_counts.get("zwrot", 0),
-            },
-            "by_carrier": _group_logistics_rows(by_carrier_raw),
-            "by_delivery_method": _group_logistics_rows(by_delivery_method_raw),
-            "status_transitions": status_transitions,
-            "alerts": alerts,
+    return {
+        "summary": {
+            "shipped_total": shipped_total,
+            "delivered_total": delivered_total,
+            "in_transit": in_transit,
+            "avg_lead_time_hours": round(avg_lead, 2),
+            "p95_lead_time_hours": round(p95_lead, 2),
+            "on_time_rate_48h": round(on_time_rate, 2),
         },
-        "meta": {
-            "confidence": "medium",
-            "sources": ["db.orders", "db.order_status_logs"],
-            "cache": "miss",
-            "telemetry": {},
+        "status_events": dict(status_counts),
+        "funnel": [
+            {"status": s, "count": status_counts.get(s, 0)}
+            for s in ["wydrukowano", "spakowano", "wyslano", "dostarczono"]
+        ],
+        "error_counts": {
+            "blad_druku": status_counts.get("blad_druku", 0),
+            "problem_z_dostawa": status_counts.get("problem_z_dostawa", 0),
+            "zwrot": status_counts.get("zwrot", 0),
         },
-        "errors": [],
+        "by_carrier": _group_logistics_rows(by_carrier_raw),
+        "by_delivery_method": _group_logistics_rows(by_delivery_method_raw),
+        "status_transitions": status_transitions,
+        "alerts": alerts,
     }
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    _cache_set(cache_key, payload)
-    return jsonify(payload)
 
 
-def stats_order_funnel():
+@cached_stats("order-funnel", sources=["db.orders", "db.order_events"])
+def stats_order_funnel(filters):
     """Funnel analizy dla zamowien - czasy przejscia miedzy statusami na podstawie raw events.
     
     Zwraca:
@@ -249,39 +202,15 @@ def stats_order_funnel():
     """
     from ..models.orders import OrderEvent
     
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "order-funnel|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
-    start_dt = filters.date_from
-    end_dt = filters.date_to + timedelta(days=1)
-
     with get_session() as db:
         # Pobierz wszystkie orders w zakresie czasowym
-        orders = _fetch_orders(db, filters, _to_ts(start_dt), _to_ts(end_dt))
+        orders = _fetch_orders(db, filters, _to_ts(filters.date_from), _to_ts(filters.date_to))
         order_ids = {o.order_id for o in orders}
 
         # Pobierz events dla tych orders
         events = (
             db.query(OrderEvent)
-            .filter(
-                OrderEvent.order_id.in_(order_ids),
-                OrderEvent.occurred_at >= start_dt,
-                OrderEvent.occurred_at < end_dt,
-            )
+            .filter(OrderEvent.order_id.in_(order_ids))
             .order_by(OrderEvent.order_id.asc(), OrderEvent.occurred_at.asc())
             .all()
         )
@@ -393,26 +322,11 @@ def stats_order_funnel():
             }
         }
 
-        _cache_set(cache_key, result)
-
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-
-    return jsonify(
-        {
-            "ok": True,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "data": result,
-            "errors": [],
-            "meta": {
-                "cache": "miss",
-                "telemetry": _telemetry_stats(endpoint, response_ms),
-            },
-        }
-    )
+    return result
 
 
-def stats_shipment_errors():
+@cached_stats("shipment-errors", sources=["db.shipment_errors"])
+def stats_shipment_errors(filters):
     """Shipment errors KPI - błędy przy generowaniu etykiet i tworzeniu przesyłek.
     
     Zwraca:
@@ -422,26 +336,10 @@ def stats_shipment_errors():
     - unresolved_by_type: Nierozwiązane błędy grouped by type
     """
     from ..models.shipments import ShipmentError
+    from .shipment_errors import error_label
     
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "shipment-errors|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
     start_dt = filters.date_from
-    end_dt = filters.date_to + timedelta(days=1)
+    end_dt = filters.date_to
 
     with get_session() as db:
         # Fetch all shipment errors in period
@@ -460,7 +358,7 @@ def stats_shipment_errors():
         unresolved_by_type: dict[str, int] = defaultdict(int)
         
         for error in all_errors:
-            error_type = error.error_type or "unknown"
+            error_type = error_label(error.error_type)
             delivery_method = error.delivery_method or "unknown"
             
             by_error_type[error_type] += 1
@@ -486,20 +384,4 @@ def stats_shipment_errors():
             },
         }
 
-        _cache_set(cache_key, result)
-
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-
-    return jsonify(
-        {
-            "ok": True,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "data": result,
-            "errors": [],
-            "meta": {
-                "cache": "miss",
-                "telemetry": _telemetry_stats(endpoint, response_ms),
-            },
-        }
-    )
+    return result

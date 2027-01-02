@@ -395,6 +395,27 @@ def _parse_ksef_invoice(fh) -> pd.DataFrame:
     return _parse_ksef_text(text)
 
 
+_TIPTOP_ENTRY_NUMBER = re.compile(r"^(\d{1,3})( ?)(?=[^\W\d_])")
+
+
+def _split_tiptop_entries(lines: List[str]) -> List[str]:
+    """Podziel tekst faktury na pozycje wedlug numerow na poczatku wierszy.
+
+    Zaleznie od wersji pypdf numer jest sklejony z nazwa ("1Szelki") albo ma po
+    sobie spacje. Ze spacja moze to byc tez zawiniety tekst ("60 cm"), wiec wtedy
+    numer musi byc kolejny.
+    """
+    entries: List[List[str]] = [[]]
+    last_number = 0
+    for line in lines:
+        match = _TIPTOP_ENTRY_NUMBER.match(line)
+        if match and (not match.group(2) or int(match.group(1)) == last_number + 1):
+            last_number = int(match.group(1))
+            entries.append([])
+        entries[-1].append(line)
+    return ["\n".join(entry) for entry in entries]
+
+
 def _parse_tiptop_invoice(fh) -> pd.DataFrame:
     """Parse invoices produced by the Tip-Top accounting software."""
     reader = PdfReader(fh)
@@ -409,15 +430,11 @@ def _parse_tiptop_invoice(fh) -> pd.DataFrame:
 
     rows = []
     
-    # Join all lines to handle multiline entries
-    full_text = "\n".join(lines)
-    
     # Pattern for parsing invoice lines like:
     # "Szelki dla psa Truelove Tropical turkusowe 2,000 szt. 149,25 12 131,34 23% 213,56 49,12 262,68 Wariant: M"
     # or with barcode: "Kod kreskowy: 5903751102223"
     
-    # Split by line numbers (1, 2, 3...) at start of lines
-    entries = re.split(r'\n(?=\d{1,3}[A-Za-zŻżŹźĆćŁłÓóĄąĘęŚśŃń])', full_text)
+    entries = _split_tiptop_entries(lines)
     
     for entry in entries:
         entry = entry.strip()
@@ -516,7 +533,7 @@ def _parse_tiptop_invoice(fh) -> pd.DataFrame:
         name_part = entry[:name_end].strip()
         
         # Remove leading line number (e.g., "1", "2", "12")
-        name_part = re.sub(r'^\d{1,3}(?=[A-Za-zŻżŹźĆćŁłÓóĄąĘęŚśŃń])', '', name_part).strip()
+        name_part = _TIPTOP_ENTRY_NUMBER.sub('', name_part).strip()
         
         # Extract color from name if present (last word that's a color)
         color_words = ['czarne', 'czarny', 'czarna', 'białe', 'biały', 'biała',

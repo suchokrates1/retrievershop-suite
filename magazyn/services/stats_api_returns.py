@@ -2,52 +2,25 @@
 
 from __future__ import annotations
 
+from .stats_endpoint import cached_stats
+from .stats_orders import returned_orders_count
 from .stats_endpoint_context import (
     Decimal,
     Order,
     Return,
     ReturnStatusLog,
     _build_alerts,
-    _build_cache_key,
-    _cache_get,
-    _cache_set,
-    _endpoint_name,
     _fetch_orders,
-    _format_filters,
     _is_cod,
-    _parse_filters,
-    _record_telemetry,
-    _telemetry_stats,
     _to_ts,
-    datetime,
     defaultdict,
     get_session,
-    jsonify,
-    time,
-    timedelta,
-    timezone,
 )
 
 
-def stats_refund_timeline():
+@cached_stats("refund-timeline", sources=["db.returns", "db.return_status_logs", "db.orders"])
+def stats_refund_timeline(filters):
     """KPI czasu przejsc zwrotu od zgloszenia do refundu."""
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "refund-timeline|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
     start_dt = filters.date_from
     end_dt = filters.date_to
 
@@ -123,55 +96,22 @@ def stats_refund_timeline():
             "p95_hours": round(sorted_values[int(0.95 * (len(sorted_values) - 1))], 2),
         }
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": _format_filters(filters),
-        "data": {
-            "summary": {
-                "returns_total": len(returns_data),
-                "delivered_count": delivered_count,
-                "refunded_count": refunded_count,
-            },
-            "transitions": {
-                "request_to_delivered": _metric(request_to_delivered),
-                "delivered_to_refund": _metric(delivered_to_refund),
-                "request_to_refund": _metric(request_to_refund),
-            },
+    return {
+        "summary": {
+            "returns_total": len(returns_data),
+            "delivered_count": delivered_count,
+            "refunded_count": refunded_count,
         },
-        "meta": {
-            "confidence": "medium",
-            "sources": ["db.returns", "db.return_status_logs", "db.orders"],
-            "cache": "miss",
-            "telemetry": {},
+        "transitions": {
+            "request_to_delivered": _metric(request_to_delivered),
+            "delivered_to_refund": _metric(delivered_to_refund),
+            "request_to_refund": _metric(request_to_refund),
         },
-        "errors": [],
     }
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    _cache_set(cache_key, payload)
-    return jsonify(payload)
 
 
-def stats_returns():
-    started_at = time.perf_counter()
-    filters, err = _parse_filters()
-    if err:
-        return err
-
-    cache_key = "returns|" + _build_cache_key(filters)
-    cached_payload = _cache_get(cache_key)
-    if cached_payload is not None:
-        endpoint = _endpoint_name(cache_key)
-        response_ms = _record_telemetry(endpoint, "hit", started_at)
-        cached = dict(cached_payload)
-        cached["generated_at"] = datetime.now(timezone.utc).isoformat()
-        cached["meta"] = dict(cached.get("meta") or {})
-        cached["meta"]["cache"] = "hit"
-        cached["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-        return jsonify(cached)
-
+@cached_stats("returns", sources=["db.returns", "db.orders"])
+def stats_returns(filters):
     start_ts = _to_ts(filters.date_from)
     end_ts = _to_ts(filters.date_to)
 
@@ -200,7 +140,8 @@ def stats_returns():
         refund_processed = sum(1 for ret in returns_data if bool(ret.refund_processed))
         stock_restored = sum(1 for ret in returns_data if bool(ret.stock_restored))
 
-        returns_rate = (Decimal(str(total_returns)) / Decimal(str(len(order_ids))) * 100) if order_ids else Decimal("0")
+        returned_orders = returned_orders_count(db, order_ids)
+        returns_rate = (Decimal(returned_orders) / Decimal(len(order_ids)) * 100) if order_ids else Decimal("0")
         refund_success_rate = (Decimal(str(refund_processed)) / Decimal(str(total_returns)) * 100) if total_returns else Decimal("0")
         stock_restore_rate = (Decimal(str(stock_restored)) / Decimal(str(total_returns)) * 100) if total_returns else Decimal("0")
 
@@ -209,38 +150,15 @@ def stats_returns():
         refund_rate=float(refund_success_rate),
     )
 
-    payload = {
-        "ok": True,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "filters": {
-            "date_from": filters.date_from.strftime("%Y-%m-%d"),
-            "date_to": (filters.date_to - timedelta(days=1)).strftime("%Y-%m-%d"),
-            "granularity": filters.granularity,
-            "platform": filters.platform,
-            "payment_type": filters.payment_type,
+    return {
+        "summary": {
+            "returns_total": total_returns,
+            "returns_rate": float(returns_rate),
+            "refund_processed": refund_processed,
+            "refund_success_rate": float(refund_success_rate),
+            "stock_restored": stock_restored,
+            "stock_restore_rate": float(stock_restore_rate),
         },
-        "data": {
-            "summary": {
-                "returns_total": total_returns,
-                "returns_rate": float(returns_rate),
-                "refund_processed": refund_processed,
-                "refund_success_rate": float(refund_success_rate),
-                "stock_restored": stock_restored,
-                "stock_restore_rate": float(stock_restore_rate),
-            },
-            "status_breakdown": status_counts,
-            "alerts": alerts,
-        },
-        "meta": {
-            "confidence": "medium",
-            "sources": ["db.returns", "db.orders"],
-            "cache": "miss",
-            "telemetry": {},
-        },
-        "errors": [],
+        "status_breakdown": status_counts,
+        "alerts": alerts,
     }
-    endpoint = _endpoint_name(cache_key)
-    response_ms = _record_telemetry(endpoint, "miss", started_at)
-    payload["meta"]["telemetry"] = _telemetry_stats(endpoint, response_ms)
-    _cache_set(cache_key, payload)
-    return jsonify(payload)

@@ -176,6 +176,7 @@ class PrintOrderProcessor:
             order_id,
             f"Brak danych odbiorcy (telefon/imie) po 20 min: {exc.reason}",
             self.logger,
+            error_type="incomplete_receiver",
         )
         self._notify_label_error(order_id)
 
@@ -193,7 +194,7 @@ class PrintOrderProcessor:
     def _handle_shipment_rejected(self, order_id: str, reason: str) -> None:
         self.logger.error("Allegro odrzucilo etykiete dla %s: %s", order_id, reason)
         self.errors_total.labels(stage="label").inc()
-        set_print_error_status(order_id, reason, self.logger)
+        set_print_error_status(order_id, reason, self.logger, error_type="shipment_rejected")
         self._notify_label_error(order_id, reason)
 
     def _handle_missing_labels(self, order_id: str) -> None:
@@ -206,6 +207,7 @@ class PrintOrderProcessor:
             order_id,
             "Brak etykiety - Allegro nie zwrocilo danych",
             self.logger,
+            error_type="label_missing",
         )
         self._notify_label_error(order_id)
 

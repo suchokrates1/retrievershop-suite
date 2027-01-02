@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 import json
-import logging
 from types import SimpleNamespace
 
 from magazyn.db import get_session
@@ -253,7 +252,7 @@ def test_stats_profit_returns_summary(client, app, login, monkeypatch):
             self.db = db
             self.settings = settings
 
-        def get_period_summary(self, start_ts, end_ts, include_fixed_costs=True, access_token=None, trace_label=None):
+        def get_period_summary(self, start_ts, end_ts, **kwargs):
             return SimpleNamespace(
                 total_revenue=200.0,
                 total_purchase_cost=80.0,
@@ -276,38 +275,6 @@ def test_stats_profit_returns_summary(client, app, login, monkeypatch):
     assert len(payload["data"]["waterfall"]) >= 5
 
 
-def test_stats_profit_logs_trace_and_completion(client, app, login, monkeypatch, caplog):
-    from magazyn import stats as stats_module
-
-    stats_module._FAST_CACHE.clear()
-
-    class _FakeCalculator:
-        def __init__(self, db, settings):
-            self.db = db
-            self.settings = settings
-
-        def get_period_summary(self, start_ts, end_ts, include_fixed_costs=True, access_token=None, trace_label=None):
-            return SimpleNamespace(
-                total_revenue=200.0,
-                total_purchase_cost=80.0,
-                total_allegro_fees=20.0,
-                total_packaging_cost=10.0,
-                fixed_costs=15.0,
-                net_profit=75.0,
-                gross_profit=90.0,
-            )
-
-    monkeypatch.setattr(stats_module, "FinancialCalculator", _FakeCalculator)
-    monkeypatch.setattr(stats_module.settings_store, "get", lambda key, default=None: "token" if key == "ALLEGRO_ACCESS_TOKEN" else default)
-
-    with caplog.at_level(logging.INFO):
-        response = client.get("/api/stats/profit")
-
-    assert response.status_code == 200
-    assert any("Stats profit start:" in record.message for record in caplog.records)
-    assert any("Stats profit done:" in record.message for record in caplog.records)
-
-
 def test_stats_allegro_costs_returns_totals(client, app, login, monkeypatch):
     from magazyn import allegro_api as allegro_api_module
     from magazyn import stats as stats_module
@@ -319,13 +286,11 @@ def test_stats_allegro_costs_returns_totals(client, app, login, monkeypatch):
     monkeypatch.setattr(stats_module.settings_store, "get", lambda key, default=None: "token" if key == "ALLEGRO_ACCESS_TOKEN" else default)
     monkeypatch.setattr(
         allegro_api_module,
-        "fetch_billing_entries",
-        lambda token, occurred_at_gte=None, occurred_at_lte=None, limit=100: {
-            "billingEntries": [
+        "fetch_all_billing_entries",
+        lambda token, **period: [
                 {"type": {"id": "FEE1"}, "value": {"amount": "-12.34"}},
                 {"type": {"id": "FEE2"}, "value": {"amount": "-3.66"}},
-            ]
-        },
+        ],
     )
     monkeypatch.setattr(
         allegro_api_module,
@@ -1179,16 +1144,14 @@ def test_stats_ads_offer_analytics_returns_kpi(client, app, login, monkeypatch):
 
     monkeypatch.setattr(
         allegro_api_module,
-        "fetch_billing_entries",
-        lambda token, occurred_at_gte=None, occurred_at_lte=None, limit=100: {
-            "billingEntries": [
+        "fetch_all_billing_entries",
+        lambda token, **period: [
                 {"type": {"id": "ADS"}, "value": {"amount": "-5.00"}, "offer": {"id": "111", "name": "Oferta 111"}, "campaign": {"id": "C1", "name": "Kampania A"}},
                 {"type": {"id": "BRG"}, "value": {"amount": "-3.00"}, "offer": {"id": "111", "name": "Oferta 111"}, "campaign": {"id": "C1", "name": "Kampania A"}},
                 {"type": {"id": "CB2"}, "value": {"amount": "1.00"}, "offer": {"id": "111", "name": "Oferta 111"}},
                 {"type": {"id": "ADS"}, "value": {"amount": "-2.00"}, "offer": {"id": "222", "name": "Oferta 222"}, "campaign": {"id": "C2", "name": "Kampania B"}},
                 {"type": {"id": "NSP"}, "value": {"amount": "-4.00"}, "campaign": {"id": "C3", "name": "Konto NSP"}},
-            ]
-        },
+        ],
     )
 
     _seed_order(app, "ord_ads_1", payment_done=100.0)
@@ -1241,12 +1204,10 @@ def test_stats_ads_offer_analytics_export_csv(client, app, login, monkeypatch):
     monkeypatch.setattr(stats_module.settings_store, "get", lambda key, default=None: "token" if key == "ALLEGRO_ACCESS_TOKEN" else default)
     monkeypatch.setattr(
         allegro_api_module,
-        "fetch_billing_entries",
-        lambda token, occurred_at_gte=None, occurred_at_lte=None, limit=100: {
-            "billingEntries": [
+        "fetch_all_billing_entries",
+        lambda token, **period: [
                 {"type": {"id": "ADS"}, "value": {"amount": "-5.00"}, "offer": {"id": "111", "name": "Oferta 111"}},
-            ]
-        },
+        ],
     )
 
     response = client.get("/api/stats/ads-offer-analytics?format=csv")

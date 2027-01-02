@@ -1,8 +1,4 @@
 {% extends "base.html" %}
-{% block page_vars %}
-    {% set barcode_mode = 'product' %}
-    {% set barcode_endpoint = url_for('scanning.barcode_scan') %}
-{% endblock %}
 {% block content %}
     <div class="container mx-auto text-center">
         <h2 class="mb-4">Skanuj kod kreskowy</h2>

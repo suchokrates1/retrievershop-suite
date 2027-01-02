@@ -58,7 +58,11 @@ class TimeRanges:
         month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         month_start_ts = int(month_start.timestamp())
         
-        prev_week_start_ts = int((week_start - timedelta(days=7)).timestamp())
+        prev_week_start_ts = int(
+            (week_start - timedelta(days=7))
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .timestamp()
+        )
         
         return cls(
             now=now,
@@ -284,6 +288,8 @@ class DashboardService:
             tr.month_start_ts,
             now_ts,
             include_fixed_costs=True,
+            # Od poczatku miesiaca: miesieczne koszty licza sie od razu w calosci
+            fixed_cost_months=Decimal("1"),
             access_token=access_token,
             trace_label=trace_label,
         )
@@ -294,17 +300,12 @@ class DashboardService:
         if access_token:
             try:
                 from ..allegro_api import get_period_ads_cost
-                
-                month_start_iso = tr.now.replace(
-                    day=1, hour=0, minute=0, second=0, microsecond=0
-                ).strftime("%Y-%m-%dT%H:%M:%S") + "+01:00"
-                now_iso = tr.now.strftime("%Y-%m-%dT%H:%M:%S") + "+01:00"
-                
-                ads_result = get_period_ads_cost(
-                    access_token, 
-                    occurred_at_gte=month_start_iso,
-                    occurred_at_lte=now_iso
+                from ..allegro_api.billing import billing_period
+
+                since, until = billing_period(
+                    datetime.fromtimestamp(tr.month_start_ts), tr.now + timedelta(seconds=1)
                 )
+                ads_result = get_period_ads_cost(access_token, since, until)
                 if ads_result.get("success"):
                     ads_cost = ads_result["total_cost"]
                     ads_daily = [
@@ -686,32 +687,24 @@ class DashboardService:
         """Pobiera wolnoobrotowe produkty (duzy stan, mala sprzedaz)."""
         tr = self.time_ranges
         
-        # Subquery: sprzedaz w tym miesiacu per EAN
-        recent_sales_subq = self.db.query(
-            OrderProduct.ean,
+        recent_sales = self.db.query(
+            OrderProduct.product_size_id,
             func.sum(OrderProduct.quantity).label('sold_qty')
-        ).join(Order)\
-        .filter(
-            Order.date_add >= tr.month_start_ts,
+        ).join(Order).filter(
+            Order.date_add >= int((tr.now - timedelta(days=30)).timestamp()),
             self._sold_order_clause(),
-        )\
-        .group_by(OrderProduct.ean)\
-        .subquery()
-        
-        slow_movers = self.db.query(
-            ProductSize,
-            Product,
-            func.coalesce(recent_sales_subq.c.sold_qty, 0).label('sold_30d')
-        ).join(Product, Product.id == ProductSize.product_id)\
-        .outerjoin(recent_sales_subq, ProductSize.barcode == recent_sales_subq.c.ean)\
-        .filter(
+        ).group_by(OrderProduct.product_size_id).subquery()
+        sold = func.coalesce(recent_sales.c.sold_qty, 0)
+
+        slow_movers = self.db.query(ProductSize, Product, sold).join(
+            Product, Product.id == ProductSize.product_id
+        ).outerjoin(
+            recent_sales, ProductSize.id == recent_sales.c.product_size_id
+        ).filter(
             ProductSize.quantity >= 5,
-            func.coalesce(recent_sales_subq.c.sold_qty, 0) < 2
-        )\
-        .order_by(ProductSize.quantity.desc())\
-        .limit(limit)\
-        .all()
-        
+            sold < 2,
+        ).order_by(ProductSize.quantity.desc()).limit(limit).all()
+
         return [
             {
                 'product_id': product.id,
@@ -859,36 +852,27 @@ class DashboardService:
         )
 
     def get_trends(self) -> TrendStats:
-        """Pobiera trendy (porownanie z poprzednim tygodniem)."""
+        """Trendy wobec tej samej czesci poprzedniego tygodnia.
+
+        Niepelny tydzien porownany z pelnym zawsze pokazywalby spadek.
+        """
         tr = self.time_ranges
-        
-        prev_week_orders = self.db.query(Order).filter(
-            Order.date_add >= tr.prev_week_start_ts,
-            Order.date_add < tr.week_start_ts,
-            self._countable_order_clause(),
-        ).count()
-        
-        prev_week_revenue = self.db.query(
-            func.sum(OrderProduct.price_brutto * OrderProduct.quantity)
-        ).join(Order).filter(
-            Order.date_add >= tr.prev_week_start_ts,
-            Order.date_add < tr.week_start_ts,
-            self._countable_order_clause(),
-        ).scalar() or 0
-        
-        # Biezacy tydzien
-        current_week_orders = self.db.query(Order).filter(
-            Order.date_add >= tr.week_start_ts,
-            self._countable_order_clause(),
-        ).count()
-        
-        current_week_revenue = self.db.query(
-            func.sum(OrderProduct.price_brutto * OrderProduct.quantity)
-        ).join(Order).filter(
-            Order.date_add >= tr.week_start_ts,
-            self._countable_order_clause(),
-        ).scalar() or 0
-        
+        elapsed = int(tr.now.timestamp()) - tr.week_start_ts
+
+        def totals(start_ts: int) -> tuple[int, Any]:
+            in_period = (
+                Order.date_add >= start_ts,
+                Order.date_add <= start_ts + elapsed,
+                self._countable_order_clause(),
+            )
+            revenue = self.db.query(
+                func.sum(OrderProduct.price_brutto * OrderProduct.quantity)
+            ).join(Order).filter(*in_period).scalar()
+            return self.db.query(Order).filter(*in_period).count(), revenue or 0
+
+        current_week_orders, current_week_revenue = totals(tr.week_start_ts)
+        prev_week_orders, prev_week_revenue = totals(tr.prev_week_start_ts)
+
         orders_change = ((current_week_orders - prev_week_orders) / max(prev_week_orders, 1)) * 100
         revenue_change = ((float(current_week_revenue) - float(prev_week_revenue)) / max(float(prev_week_revenue), 1)) * 100
         

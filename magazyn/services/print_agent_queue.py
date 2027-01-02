@@ -123,7 +123,7 @@ class PrintQueueProcessor:
         """Zdejmij z kolejki i powiedz o tym: status, alert i Messenger."""
         self.logger.error("Zamowienie %s zdjete z kolejki druku: %s", order_id, reason)
         self.errors_total.labels(stage="queue").inc()
-        set_print_error_status(order_id, reason, self.logger)
+        set_print_error_status(order_id, reason, self.logger, error_type="print_failed")
         self.remove_from_queue(order_id)
         self.alert(
             f"Sprawdz etykiete zamowienia {order_data.get('customer') or order_id}",

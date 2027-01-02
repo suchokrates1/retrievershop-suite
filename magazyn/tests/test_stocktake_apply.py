@@ -212,7 +212,7 @@ def test_remanent_sprzed_dziennika_nie_da_sie_zastosowac(api):
         db.add(StocktakeItem(stocktake_id=st.id, product_size_id=ps, expected_qty=8, scanned_qty=9))
         st_id = st.id
     resp = api.post(f"/stocktake/{st_id}/apply", follow_redirects=True)
-    assert "nie mozna zastosowac" in resp.get_data(as_text=True)
+    assert "nie można zastosować" in resp.get_data(as_text=True)
     assert (_qty(ps), _status(st_id)) == (4, "finished")
 
 

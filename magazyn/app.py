@@ -17,6 +17,7 @@ from flask import (
     has_app_context,
     jsonify,
 )
+from collections import deque
 from datetime import datetime
 import os
 from werkzeug.security import check_password_hash
@@ -29,6 +30,7 @@ from .db import get_session
 from .auth import login_required, start_login
 from .config import settings
 from .settings_store import settings_store
+from .services.login_limit import count_failed_login, login_blocked
 from .services.app_runtime import start_print_agent_runtime
 from .services.print_agent_config import ConfigError
 from .services.print_agent_runtime import agent as label_agent
@@ -294,17 +296,16 @@ def login():
         username = form.username.data
         password = form.password.data
 
-        valid = False
         with get_session() as db:
+            if login_blocked(db, username):
+                flash("Za dużo nieudanych prób. Spróbuj ponownie za 15 minut", "error")
+                return redirect(url_for("login"))
             user = db.query(User).filter_by(username=username).first()
             if user and check_password_hash(user.password, password):
                 start_login(user)
-                valid = True
-
-        if valid:
-            return redirect(url_for("home"))
-        else:
-            flash("Niepoprawna nazwa użytkownika lub hasło", "error")
+                return redirect(url_for("home"))
+            count_failed_login(db, username)
+        flash("Niepoprawna nazwa użytkownika lub hasło", "error")
         return redirect(url_for("login"))
 
     return render_template("login.html", form=form, show_menu=False)
@@ -342,7 +343,7 @@ def agent_logs():
     try:
         import html as html_mod
         with open(label_agent.config.log_file, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()[-200:]
+            lines = list(deque(f, maxlen=200))
         log_text = "<br>".join(html_mod.escape(line.rstrip()) for line in lines[::-1])
     except Exception as e:
         log_text = f"Blad czytania logow: {e}"

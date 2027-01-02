@@ -12,6 +12,7 @@ from ..models.orders import Order, OrderStatusLog
 from ..notifications.alerts import send_critical_alert
 from ..session_hooks import after_commit
 from ..status_config import STATUS_EMAIL_MAP, STATUS_HIERARCHY
+from .shipment_errors import resolve_shipment_errors
 
 
 logger = logging.getLogger(__name__)
@@ -188,6 +189,9 @@ def add_order_status(
         notes=kwargs.get("notes"),
     )
     db.add(log)
+
+    if status != "blad_druku":
+        resolve_shipment_errors(db, order_id)
 
     if send_email:
         dispatch_email(db, order_id, status)
