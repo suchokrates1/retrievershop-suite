@@ -2,7 +2,6 @@
 
 from unittest.mock import patch
 
-import pytest
 
 from magazyn.services.allegro_order_notifications import send_order_message
 from magazyn.services.notification_delivery import (

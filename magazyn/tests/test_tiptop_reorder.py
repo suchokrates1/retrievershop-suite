@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 
 from magazyn.db import get_session
 from magazyn.models.products import Product, ProductSize
@@ -19,11 +18,8 @@ from magazyn.services.tiptop_catalog import (
 )
 from magazyn.services.tiptop_reorder import (
     add_exclusion,
-    build_browser_fill_items,
     build_cart_payload,
     build_reorder_candidates,
-    cart_item_to_add_fields,
-    list_exclusions_enriched,
 )
 from magazyn.tests.fixtures.tiptop_product_page import (
     TIPTOP_ACTIVE_COLLAR_HTML,

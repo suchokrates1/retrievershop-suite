@@ -53,27 +53,6 @@ def _register_shutdown_hook() -> None:
     _shutdown_registered = True
 
 
-def _start_order_sync_scheduler() -> None:
-    """Start order sync scheduler - called from gunicorn post_worker_init hook."""
-    global _app_instance
-    if _app_instance is not None:
-        app_runtime.start_order_sync_scheduler(_app_instance)
-
-
-def _start_promo_scheduler() -> None:
-    """Start promo scheduler - called from gunicorn post_worker_init hook."""
-    global _app_instance
-    if _app_instance is not None:
-        app_runtime.start_promo_scheduler(_app_instance)
-
-
-def _start_billing_types_scheduler() -> None:
-    """Start billing types scheduler - called from gunicorn post_worker_init hook."""
-    global _app_instance
-    if _app_instance is not None:
-        app_runtime.start_billing_types_scheduler(_app_instance)
-
-
 def create_app(config: Optional[Mapping[str, Any]] = None) -> Flask:
     """Create and configure a :class:`Flask` application instance."""
 

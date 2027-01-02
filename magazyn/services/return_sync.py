@@ -54,29 +54,7 @@ def sync_returns() -> Dict[str, Any]:
     return results
 
 
-class ReturnSyncService:
-    """Klasa adaptera dla kodu oczekujacego obiektu serwisu zwrotow."""
-    
-    def __init__(self, db_session=None):
-        self._db = db_session
-    
-    def sync_all(self) -> Dict[str, Any]:
-        """Wykonaj pelna synchronizacje zwrotow."""
-        return sync_returns()
-    
-    def check_allegro_returns(self) -> Dict[str, int]:
-        """Sprawdz zwroty w Allegro Customer Returns API."""
-        return check_allegro_customer_returns(log=logger)
-
-
-def create_return_sync_service() -> ReturnSyncService:
-    """Fabryka do tworzenia ReturnSyncService."""
-    return ReturnSyncService()
-
-
 __all__ = [
-    "ReturnSyncService",
-    "create_return_sync_service",
     "sync_returns",
     "check_allegro_customer_returns",
     "check_woo_customer_returns",

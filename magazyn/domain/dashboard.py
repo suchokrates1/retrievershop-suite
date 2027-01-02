@@ -23,7 +23,6 @@ from ..status_config import STATS_EXCLUDED_STATUSES
 from .financial import FinancialCalculator
 from .order_status_query import order_ids_in_status
 from .partial_returns import load_partial_returns
-from .product_codes import find_size_by_code
 from .product_short_names import short_product_name, size_short_name
 
 
@@ -631,58 +630,7 @@ class DashboardService:
         # Sortuj po ilosci i zwroc top N
         items.sort(key=lambda x: x['quantity'], reverse=True)
         return items[:limit]
-    
-    def _resolve_product_info(
-        self, 
-        order_name: str, 
-        ean: Optional[str]
-    ) -> tuple:
-        """Rozwiazuje informacje o produkcie na podstawie nazwy/EAN."""
-        product_id = None
-        series = None
-        color = None
-        size = None
-        
-        # 1. Szukaj przez barcode/EAN
-        if ean:
-            ps = find_size_by_code(self.db, ean)
-            if ps:
-                product_id = ps.product_id
-                size = ps.size
-                prod = self.db.query(Product).filter(Product.id == ps.product_id).first()
-                if prod:
-                    series = prod.series
-                    color = prod.color
-        
-        # 2. Fallback: znajdz auction_id i szukaj przez AllegroOffer
-        if not product_id:
-            op_with_auction = self.db.query(OrderProduct.auction_id)\
-                .filter(OrderProduct.name == order_name, OrderProduct.ean == ean)\
-                .filter(OrderProduct.auction_id.isnot(None))\
-                .first()
-            
-            if op_with_auction and op_with_auction.auction_id:
-                offer = self.db.query(AllegroOffer).filter(
-                    AllegroOffer.offer_id == op_with_auction.auction_id
-                ).first()
-                if offer and offer.product_size_id:
-                    ps = self.db.query(ProductSize).filter(ProductSize.id == offer.product_size_id).first()
-                    if ps:
-                        product_id = ps.product_id
-                        size = ps.size
-                        prod = self.db.query(Product).filter(Product.id == ps.product_id).first()
-                        if prod:
-                            series = prod.series
-                            color = prod.color
-                elif offer and offer.product_id:
-                    product_id = offer.product_id
-                    prod = self.db.query(Product).filter(Product.id == offer.product_id).first()
-                    if prod:
-                        series = prod.series
-                        color = prod.color
-        
-        return product_id, series, color, size
-    
+
     def get_slow_movers(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Pobiera wolnoobrotowe produkty (duzy stan, mala sprzedaz)."""
         tr = self.time_ranges
@@ -1015,90 +963,6 @@ class DashboardService:
                 'active_promotions': promo_stats.active_promotions,
                 'error': promo_stats.error,
             },
-            'bestsellers': {
-                'all_time': bestsellers_all,
-                'month': bestsellers_month,
-                'week': bestsellers_week,
-            },
-            'slow_moving': slow_moving,
-            'trends': {
-                'orders_change': trends.orders_change,
-                'revenue_change': trends.revenue_change,
-                'prev_week_orders': trends.prev_week_orders,
-                'prev_week_revenue': trends.prev_week_revenue,
-            },
-        }
-
-    def get_full_dashboard(self, access_token: Optional[str] = None) -> Dict[str, Any]:
-        """
-        Pobiera kompletne dane dashboardu.
-        
-        Args:
-            access_token: Token Allegro do pobierania oplat
-            
-        Returns:
-            Slownik z wszystkimi danymi dashboardu
-        """
-        order_stats = self.get_order_stats()
-        revenue_stats = self.get_revenue_stats()
-        profit_stats = self.get_profit_stats(access_token)
-        inventory_stats = self.get_inventory_stats()
-        allegro_stats = self.get_allegro_stats()
-        promo_stats = self.get_promo_stats()
-        trends = self.get_trends()
-        
-        latest_orders = self.get_latest_orders(10)
-        latest_deliveries = self.get_latest_deliveries(5)
-        
-        bestsellers_all = self.get_bestsellers(limit=10)
-        bestsellers_month = self.get_bestsellers(self.time_ranges.month_start_ts, limit=10)
-        bestsellers_week = self.get_bestsellers(self.time_ranges.week_start_ts, limit=5)
-        
-        slow_moving = self.get_slow_movers(10)
-        sales_records = self.get_sales_records()
-        
-        return {
-            'orders': {
-                'today': order_stats.today,
-                'week': order_stats.week,
-                'month': order_stats.month,
-                'month_daily_avg': order_stats.month_daily_avg,
-            },
-            'revenue': {
-                'today': revenue_stats.today,
-                'week': revenue_stats.week,
-                'month': revenue_stats.month,
-            },
-            'profit': profit_stats,
-            'current_month_name': self.time_ranges.current_month_name,
-            'inventory': {
-                'total_products': inventory_stats.total_products,
-                'total_stock': inventory_stats.total_stock,
-                'out_of_stock': inventory_stats.out_of_stock,
-                'low_stock_items': inventory_stats.low_stock_items,
-            },
-            'allegro': {
-                'total_offers': allegro_stats.total_offers,
-                'unlinked_offers': allegro_stats.unlinked_offers,
-            },
-            'sales_records': {
-                'daily_date': sales_records.daily_date,
-                'daily_quantity': sales_records.daily_quantity,
-                'monthly_label': sales_records.monthly_label,
-                'monthly_quantity': sales_records.monthly_quantity,
-                'max_profit_amount': sales_records.max_profit_amount,
-                'max_profit_month': sales_records.max_profit_month,
-            },
-            'promotions': {
-                'active_count': promo_stats.active_count,
-                'renewing_tomorrow_count': promo_stats.renewing_tomorrow_count,
-                'estimated_monthly_cost': promo_stats.estimated_monthly_cost,
-                'renewing_tomorrow': promo_stats.renewing_tomorrow,
-                'active_promotions': promo_stats.active_promotions,
-                'error': promo_stats.error,
-            },
-            'latest_orders': latest_orders,
-            'latest_deliveries': latest_deliveries,
             'bestsellers': {
                 'all_time': bestsellers_all,
                 'month': bestsellers_month,

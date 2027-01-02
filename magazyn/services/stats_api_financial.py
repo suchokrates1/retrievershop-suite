@@ -10,7 +10,6 @@ from .stats_endpoint_context import (
     Decimal,
     FinancialCalculator,
     OrderProduct,
-    Return,
     _bucket_key,
     _export_table,
     _fetch_orders,
@@ -25,10 +24,7 @@ from .stats_endpoint_context import (
     defaultdict,
     func,
     get_session,
-    logger,
     settings_store,
-    time,
-    timedelta,
 )
 
 

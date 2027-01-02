@@ -31,24 +31,19 @@ cryptography==51.0.1
 # Config / Utils
 python-dotenv==1.2.2
 python-dateutil==2.9.0.post0
-pytz==2025.2
 tzdata==2025.2
 typing_extensions==4.15.0
 setuptools==84.2.1
-six==1.17.0
 click==8.3.0
 blinker==1.9.0
 MarkupSafe==3.0.3
 itsdangerous==2.2.0
 packaging==25.0
 greenlet==3.2.4
-websocket-client==1.9.0
 websockets>=12.0
 
 # Monitoring
 prometheus_client==0.20.0
 
-# OCR dependencies (optional)
+# Etykiety z logo w PDF
 Pillow>=10.0.0
-pytesseract>=0.3.10
-pdf2image>=1.16.0

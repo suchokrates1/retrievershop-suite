@@ -72,19 +72,6 @@ def _record_debug_step(steps: list[dict[str, str]], label: str, value: object) -
     steps.append({"label": label, "value": _format_debug_value(_redact_debug_value(value))})
 
 
-def _append_debug_log(
-    logs: Optional[list[str]], label: str, value: object
-) -> tuple[str, str]:
-    formatted = _format_debug_value(value)
-    if formatted:
-        line = f"{label}: {formatted}"
-    else:
-        line = label
-    if logs is not None:
-        logs.append(line)
-    return formatted, line
-
-
 def _process_oauth_response() -> dict[str, object]:
     debug_steps: list[dict[str, str]] = []
 

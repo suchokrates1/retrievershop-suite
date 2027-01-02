@@ -10,7 +10,6 @@ from .order_detail_builder import (
     SHIPPING_STAGES,
     RETURN_STAGES,
 )
-from .return_sync import ReturnSyncService, create_return_sync_service
 from .allegro_promotions import (
     PromoOption,
     PromoSummary,
@@ -37,8 +36,6 @@ __all__ = [
     "build_order_detail_context",
     "SHIPPING_STAGES",
     "RETURN_STAGES",
-    "ReturnSyncService",
-    "create_return_sync_service",
     # Allegro promotions
     "PromoOption",
     "PromoSummary",

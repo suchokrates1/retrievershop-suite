@@ -146,10 +146,10 @@ def test_sync_one_product_sends_categories_and_attributes():
         patch.object(sync_mod, "upsert_variation", return_value={"id": 100}) as upsert_var,
         patch.object(sync_mod, "sync_offer_content"),
     ):
-        sync_mod._sync_one_product(
+        sync_mod._sync_one_family(
             db,
             client,
-            product,
+            [product],
             refresh_content=False,
             stats=stats,
         )

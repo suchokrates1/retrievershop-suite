@@ -18,11 +18,10 @@ from ..settings_store import settings_store
 from ..woocommerce_api import WooClient, WooClientError
 from ..woocommerce_api.attributes import build_product_attributes
 from ..woocommerce_api.categories import ensure_product_category
+from ..woocommerce_api.media import get_product_image_ids, upload_product_image_from_url
 from ..woocommerce_api.products import (
     create_or_update_variable_product,
     find_product_by_ean,
-    get_product_image_ids,
-    upload_product_image_from_url,
     upsert_variation,
 )
 from .allegro_offer_content import sync_offer_content
@@ -545,24 +544,6 @@ def _sync_one_family(
         stats["variations"] += 1
         # Stock juz w upsert_variation — bez osobnego maybe_push (osobna sesja
         # moglaby czytac stare woo_product_id przed commit).
-
-
-def _sync_one_product(
-    db,
-    client: WooClient,
-    product: Product,
-    *,
-    refresh_content: bool,
-    stats: dict[str, int],
-) -> None:
-    """Kompatybilnosc: sync pojedynczego produktu = sync jego rodziny (1 czlonek)."""
-    _sync_one_family(
-        db,
-        client,
-        [product],
-        refresh_content=refresh_content,
-        stats=stats,
-    )
 
 
 def _resolve_variable_parent_id(

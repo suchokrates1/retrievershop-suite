@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import random
-import re
 import urllib.request
 from typing import Any, Optional
 
@@ -26,14 +25,6 @@ _BLOCK_TEXT_PATTERNS = (
     r"dostep\s+zablokow",
     r"access\s+denied",
 )
-
-
-def is_block_page_text(text: str) -> bool:
-    """Heurystyka tekstu strony (captcha / blokada) — do testow i logow."""
-    if not text:
-        return False
-    normalized = text.lower().translate(str.maketrans("ąćęłńóśźż", "acelnoszz"))
-    return any(re.search(pattern, normalized) for pattern in _BLOCK_TEXT_PATTERNS)
 
 
 def cdp_json_request(host: str, port: int, path: str, method: str = "GET") -> dict[str, Any]:

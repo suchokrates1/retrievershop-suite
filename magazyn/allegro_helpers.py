@@ -3,33 +3,8 @@ Funkcje pomocnicze wspoldzielone przez modul allegro.
 
 Wyodrebnione z allegro.py dla eliminacji duplikatow i lepszej czytelnosci.
 """
-from decimal import Decimal
-from typing import Optional
 
 from .models.products import Product, ProductSize
-
-
-def format_decimal(value: Optional[Decimal]) -> Optional[str]:
-    """Formatuj wartosc Decimal do wyswietlenia (2 miejsca po przecinku)."""
-    if value is None:
-        return None
-    return f"{value:.2f}"
-
-
-def build_offer_label(product: Optional[Product], size: Optional[ProductSize]) -> Optional[str]:
-    """Zbuduj etykiete oferty na podstawie produktu i rozmiaru."""
-    if not product:
-        return None
-    
-    parts = [product.name]
-    if product.color:
-        parts.append(product.color)
-    label = " ".join(parts)
-    
-    if size:
-        label = f"{label} - {size.size}"
-    
-    return label
 
 
 def build_inventory_list(db) -> list[dict]:

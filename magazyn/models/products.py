@@ -280,8 +280,8 @@ class Sale(Base):
     sale_price = Column(Numeric(10, 2), nullable=False, default=0.0)
     shipping_cost = Column(Numeric(10, 2), nullable=False, default=0.0)
     commission_fee = Column(Numeric(10, 2), nullable=False, default=0.0)
-    # Powiazanie z zamowieniem - pozwala policzyc REALNY koszt zakupu (FIFO,
-    # cena partii z ktorej faktycznie zeszla sztuka) zamiast szacunku z
+    # Powiazanie z zamowieniem - pozwala policzyc REALNY koszt zakupu (srednia
+    # cena w chwili wysylki) zamiast szacunku z
     # ostatniej dostawy. Nullable, bo starsze rekordy sprzed tej kolumny oraz
     # reczne korekty magazynu (bez zamowienia) go nie maja.
     order_id = Column(

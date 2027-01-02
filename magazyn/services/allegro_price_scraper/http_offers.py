@@ -10,8 +10,7 @@ from typing import Any
 
 import requests
 
-from .config import MY_SELLER
-from .parser import gross_from_net, normalize_seller_name, parse_price
+from .parser import gross_from_net, parse_price
 from .session import fetch_allegro_session
 
 logger = logging.getLogger(__name__)

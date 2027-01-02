@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, desc, func, or_
+from sqlalchemy import and_, func, or_
 
 from ..db import get_session
 from ..domain.returns import (
@@ -16,7 +16,6 @@ from ..domain.returns import (
     RETURN_STATUS_CANCELLED,
     RETURN_STATUS_DELIVERED,
     RETURN_STATUS_IN_TRANSIT,
-    RETURN_STATUS_NOT_COLLECTED,
     RETURN_STATUS_PENDING,
 )
 from ..models.orders import Order, OrderStatusLog
@@ -241,21 +240,6 @@ def expire_stale_returns(*, log: Optional[logging.Logger] = None) -> Dict[str, i
     return stats
 
 
-def get_return_by_order_id(order_id: str) -> Optional[Return]:
-    """Pobierz zwrot po ID zamowienia."""
-    with get_session() as db:
-        return db.query(Return).filter(Return.order_id == order_id).first()
-
-
-def get_returns_list(status: str = None, limit: int = 50) -> List[Return]:
-    """Pobierz liste zwrotow z opcjonalnym filtrem statusu."""
-    with get_session() as db:
-        query = db.query(Return)
-        if status:
-            query = query.filter(Return.status == status)
-        return query.order_by(desc(Return.created_at)).limit(limit).all()
-
-
 def order_package_never_shipped(db, order_id: str) -> bool:
     """True gdy paczka nigdy nie opuscila magazynu (brak statusu kurierskiego)."""
     hit = (
@@ -328,44 +312,11 @@ def mark_return_as_delivered(
         return True
 
 
-def mark_return_as_not_collected(
-    return_id: int,
-    *,
-    notes: str = "Oznaczono jako nieodebrany zwrot",
-    log: Optional[logging.Logger] = None,
-) -> bool:
-    """Recznie oznacz zwrot jako nieodebrany przez klienta."""
-    active_logger = log or logger
-
-    with get_session() as db:
-        return_record = db.query(Return).filter(Return.id == return_id).first()
-        if not return_record:
-            return False
-
-        if return_record.status == RETURN_STATUS_NOT_COLLECTED:
-            return True
-
-        return_record.status = RETURN_STATUS_NOT_COLLECTED
-        add_return_status_log(
-            db,
-            return_record.id,
-            RETURN_STATUS_NOT_COLLECTED,
-            notes,
-        )
-        db.commit()
-
-        active_logger.info("Zwrot #%s oznaczony jako nieodebrany", return_id)
-        return True
-
-
 __all__ = [
     "add_return_status_log",
     "create_return_from_order",
     "expire_stale_returns",
     "find_return",
-    "get_return_by_order_id",
-    "get_returns_list",
-    "mark_return_as_not_collected",
     "mark_return_as_delivered",
     "order_package_never_shipped",
     "promote_never_shipped_return_to_delivered",

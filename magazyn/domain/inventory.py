@@ -17,7 +17,7 @@ from .offer_mapping import (
     TRUSTED_MATCHES,
     resolve_item,
 )
-from .product_codes import extra_codes, find_size_by_code
+from .product_codes import extra_codes
 from .products import _clean_barcode, _to_decimal, _to_int
 from .sale_costs import sale_line_costs
 from .stock_locks import lock_size, lock_sizes
@@ -116,29 +116,6 @@ def get_extra_codes() -> dict[str, int]:
     """Dodatkowe kody kreskowe: kod -> id rozmiaru."""
     with get_session() as db:
         return extra_codes(db)
-
-
-def get_product_size_by_barcode(barcode: str):
-    """Find ProductSize by EAN/barcode."""
-    if not barcode:
-        return None
-    with get_session() as db:
-        found = find_size_by_code(db, barcode)
-        if found is None:
-            return None
-        return (
-            db.query(
-                ProductSize.id.label("ps_id"),
-                Product.id.label("product_id"),
-                Product.name,
-                Product.color,
-                ProductSize.size,
-                ProductSize.barcode,
-            )
-            .join(Product, ProductSize.product_id == Product.id)
-            .filter(ProductSize.id == found.id)
-            .first()
-        )
 
 
 def import_from_dataframe(df: pd.DataFrame):

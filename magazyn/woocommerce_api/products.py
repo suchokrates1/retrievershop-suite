@@ -7,10 +7,6 @@ import re
 from typing import Any, Optional
 
 from .client import WooClient, WooClientError
-from .media import (
-    get_product_image_ids,
-    upload_product_image_from_url,
-)
 
 logger = logging.getLogger(__name__)
 

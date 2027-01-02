@@ -515,29 +515,3 @@ def send_newsletter_welcome(
         # Zachowaj plain text w logu dla diagnostyki (bez wysylki ponownie)
         logger.debug("newsletter_welcome plain preview: %s", text[:200])
     return ok
-
-
-def send_refund_notification(
-    order,
-    reason: str = "",
-    refund_amount: float | None = None,
-    items: list | None = None,
-) -> DeliveryResult:
-    """Wyslij email z potwierdzeniem zwrotu pieniedzy (bez korekty faktury)."""
-    email = order.email
-    if not email:
-        return DeliveryResult(success=False, channel="none", error="Brak email")
-
-    ctx = _load_order_context(order)
-    ctx["reason"] = reason
-    ctx["refund_amount"] = refund_amount
-    ctx["items"] = items or []
-
-    html = render_template("emails/refund_notification.html", **ctx)
-    text = _render_message_text("refund_notification.txt", **ctx)
-    return deliver_customer_notification(
-        order,
-        subject=f"Potwierdzenie zwrotu - zamowienie #{ctx['order_id']} - Retriever Shop",
-        html_body=html,
-        text_body=text,
-    )

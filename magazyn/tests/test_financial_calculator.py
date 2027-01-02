@@ -391,9 +391,8 @@ class TestCalculateOrderProfit:
 
         calc = FinancialCalculator(MagicMock(), settings_store=None)
 
-        with patch.object(calc, 'get_allegro_fees', return_value=(Decimal("0"), 'estimated')):
-            with patch.object(calc, 'get_purchase_cost_for_order', return_value=Decimal("0")):
-                result = calc.calculate_order_profit(order)
+        with patch.object(calc, 'get_purchase_cost_for_order', return_value=Decimal("0")):
+            result = calc.calculate_order_profit(order)
 
         assert result.profit == Decimal("0") - Decimal("0.16")
 

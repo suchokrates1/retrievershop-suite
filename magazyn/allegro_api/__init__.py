@@ -90,7 +90,6 @@ from .refunds import (
     is_cod_not_paid_error,
     validate_return_for_refund,
     initiate_refund,
-    get_refund_status,
     ALLEGRO_RETURN_STATUS_DELIVERED,
     REFUNDABLE_STATUSES,
 )
@@ -141,6 +140,8 @@ from .carriers import (
 )
 
 __all__ = [
+    "build_partial_refund_details",
+    "build_refund_line_items",
     # Core
     "ALLEGRO_USER_AGENT",
     "AUTH_URL",
@@ -198,7 +199,6 @@ __all__ = [
     "extract_return_bank_account",
     "validate_return_for_refund",
     "initiate_refund",
-    "get_refund_status",
     "ALLEGRO_RETURN_STATUS_DELIVERED",
     "REFUNDABLE_STATUSES",
     # Events

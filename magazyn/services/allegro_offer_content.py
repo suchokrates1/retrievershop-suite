@@ -7,7 +7,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from html import escape
-from typing import Any, Optional
+from typing import Any
 
 from ..allegro_api.offers import get_offer_details
 from ..db import get_session

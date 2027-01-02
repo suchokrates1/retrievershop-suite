@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from magazyn.constants import ALL_SIZES, SIZED_SIZES, UNIWERSALNY
+from magazyn.constants import SIZED_SIZES, UNIWERSALNY
 from magazyn.domain.products import (
     _to_int,
     create_product,

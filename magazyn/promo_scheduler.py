@@ -110,20 +110,3 @@ def stop_promo_scheduler():
         stopped_message="Promo scheduler stopped",
     )
     _promo_thread = None
-
-
-def run_promo_check_now(app) -> dict:
-    """
-    Wymusza natychmiastowe sprawdzenie wyrozien.
-    
-    Uzyteczne do testowania lub recznego uruchomienia.
-    
-    Returns:
-        Dict z wynikiem sprawdzenia
-    """
-    from .services.allegro_promotions import check_and_notify_promotions
-    
-    logger.info("Running manual promo check")
-    
-    with app.app_context():
-        return check_and_notify_promotions(app)

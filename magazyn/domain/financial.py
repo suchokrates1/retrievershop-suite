@@ -210,8 +210,8 @@ class FinancialCalculator:
         """
         Oblicza calkowity koszt zakupu dla zamowienia.
 
-        Preferuje REALNY koszt zapisany w Sale.purchase_cost (cena partii FIFO,
-        z ktorej towar faktycznie zszedl przy wysylce - patrz
+        Preferuje REALNY koszt zapisany w Sale.purchase_cost (srednia cena
+        zakupu w chwili wysylki - patrz
         services/stock_records.py: consume_stock/record_sale). Dziala tylko dla
         produktow powiazanych z Sale przez order_id, czyli zamowien wyslanych
         PO wdrozeniu tego powiazania (starsze Sale nie maja order_id).
@@ -292,39 +292,6 @@ class FinancialCalculator:
         if with_source:
             return total_cost, is_fully_actual
         return total_cost
-    
-    def get_allegro_fees(
-        self, 
-        external_order_id: str, 
-        sale_price: Decimal,
-        access_token: Optional[str] = None,
-        delivery_method: Optional[str] = None,
-        prefetched_billing: Optional[Dict[str, Any]] = None,
-    ) -> tuple[Decimal, str]:
-        """
-        Pobiera oplaty Allegro dla zamowienia.
-        
-        Najpierw probuje pobrac rzeczywiste oplaty z API,
-        jesli to sie nie uda - szacuje na podstawie prowizji.
-        
-        Args:
-            external_order_id: UUID zamowienia Allegro (external_order_id)
-            sale_price: Cena sprzedazy
-            access_token: Token dostepu Allegro (opcjonalny)
-            delivery_method: Metoda dostawy do szacowania kosztu wysylki
-            
-        Returns:
-            Tuple (oplaty, zrodlo) gdzie zrodlo to 'api' lub 'estimated'
-        """
-        snapshot = self._resolve_fee_snapshot(
-            order=None,
-            external_order_id=external_order_id,
-            sale_price=sale_price,
-            access_token=access_token,
-            delivery_method=delivery_method,
-            prefetched_billing=prefetched_billing,
-        )
-        return (snapshot["fees"], snapshot["fee_source"])
 
     def _get_sale_price(self, order) -> Decimal:
         payment_method_cod = getattr(order, 'payment_method_cod', False)

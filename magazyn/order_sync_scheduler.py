@@ -331,50 +331,6 @@ def _order_sync_cycle() -> OrderSyncCycle:
     )
 
 
-def _run_data_integrity_canary() -> None:
-    _order_sync_cycle().run_data_integrity_canary()
-
-
-def _run_allegro_events_sync(app) -> None:
-    _order_sync_cycle().run_allegro_events_sync(app)
-
-
-def _run_parcel_tracking_sync() -> None:
-    _order_sync_cycle().run_parcel_tracking_sync()
-
-
-def _run_profit_cache_refresh(app) -> None:
-    _order_sync_cycle().run_profit_cache_refresh(app)
-
-
-def _run_allegro_fulfillment_sync(app) -> None:
-    _order_sync_cycle().run_allegro_fulfillment_sync(app)
-
-
-def _run_returns_sync() -> None:
-    _order_sync_cycle().run_returns_sync()
-
-
-def _run_invoice_processing() -> None:
-    _order_sync_cycle().run_invoice_processing()
-
-
-def _run_unpaid_auto_cancel() -> None:
-    _order_sync_cycle().run_unpaid_auto_cancel()
-
-
-def _run_daily_allegro_offer_sync() -> None:
-    _order_sync_cycle().run_daily_allegro_offer_sync()
-
-
-def _run_daily_promo_sync() -> None:
-    _order_sync_cycle().run_daily_promo_sync()
-
-
-def _run_daily_offer_and_promo_sync() -> None:
-    _order_sync_cycle().run_daily_offer_and_promo_sync()
-
-
 def _run_order_sync_cycle(app) -> None:
     _order_sync_cycle().run(app)
 

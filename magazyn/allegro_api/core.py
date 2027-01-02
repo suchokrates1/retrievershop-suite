@@ -12,8 +12,6 @@ from typing import Optional
 from requests import Response
 from requests.exceptions import HTTPError, RequestException
 
-from ..env_tokens import empty_allegro_token_values
-from ..settings_store import settings_store
 from ..metrics import (
     ALLEGRO_API_ERRORS_TOTAL,
     ALLEGRO_API_RATE_LIMIT_SLEEP_SECONDS,
@@ -41,11 +39,6 @@ def _safe_int(value) -> Optional[int]:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
-
-
-def _force_clear_allegro_tokens() -> None:
-    """Wyczysc tokeny Allegro bezpośrednio z settings store."""
-    settings_store.update(empty_allegro_token_values())
 
 
 def _parse_retry_after(value: Optional[str]) -> float:

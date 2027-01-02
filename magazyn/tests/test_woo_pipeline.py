@@ -149,10 +149,10 @@ def test_catalog_reuses_existing_product_images():
         patch.object(sync_mod, "sync_offer_content"),
         patch.object(sync_mod, "_collect_color_image_ids", return_value={}),
     ):
-        sync_mod._sync_one_product(
+        sync_mod._sync_one_family(
             db,
             client,
-            product,
+            [product],
             refresh_content=False,
             stats=stats,
         )

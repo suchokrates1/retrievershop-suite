@@ -389,12 +389,6 @@ def _parse_ksef_text(text: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _parse_ksef_invoice(fh) -> pd.DataFrame:
-    reader = PdfReader(fh)
-    text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    return _parse_ksef_text(text)
-
-
 _TIPTOP_ENTRY_NUMBER = re.compile(r"^(\d{1,3})( ?)(?=[^\W\d_])")
 
 
@@ -424,9 +418,6 @@ def _parse_tiptop_invoice(fh) -> pd.DataFrame:
         txt = page.extract_text()
         if txt:
             lines.extend(t.strip() for t in txt.splitlines())
-
-    def _num(val: str) -> float:
-        return _to_decimal(val)
 
     rows = []
     
@@ -522,12 +513,9 @@ def _parse_tiptop_invoice(fh) -> pd.DataFrame:
         if not qty_match:
             continue
         
-        # Quantity is the integer part (2,000 = 2)
-        if ',' in entry[qty_match.start():qty_match.end()] or '.' in entry[qty_match.start():qty_match.end()]:
-            quantity = int(qty_match.group(1))
-        else:
-            quantity = int(qty_match.group(1))
-        
+        # "2,000" szt. to 2 sztuki
+        quantity = int(qty_match.group(1))
+
         # Name is everything before the quantity
         name_end = qty_match.start()
         name_part = entry[:name_end].strip()
@@ -956,7 +944,6 @@ def import_invoice_file(file, invoice_number: str = None, supplier: str = None):
 __all__ = [
     "_parse_simple_pdf",
     "_parse_tiptop_invoice",
-    "_parse_ksef_invoice",
     "_parse_ksef_text",
     "_parse_pdf",
     "_import_invoice_df",

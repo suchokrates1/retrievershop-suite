@@ -30,6 +30,16 @@ CARRIER_ID_MAP = {
 }
 
 CARRIER_ALLEGRO = "ALLEGRO"
+# "pobrano" i "blad_druku" tez, bo numer przesylki mozna wpisac recznie
+TRACKED_STATUSES = (
+    "pobrano",
+    "blad_druku",
+    "wydrukowano",
+    "spakowano",
+    "wyslano",
+    "w_transporcie",
+    "w_punkcie",
+)
 UNCLAIMED_RETURN_STATUS = "not_collected"
 RETURN_ORDER_STATUS = "zwrot"
 RETURN_TO_SENDER_STATUSES = {"RETURNED", "RETURNED_TO_SENDER"}
@@ -215,7 +225,7 @@ def sync_parcel_statuses() -> Dict[str, int]:
                 .join(OrderStatusLog, OrderStatusLog.order_id == Order.order_id)
                 .filter(
                     OrderStatusLog.id.in_(latest_status_log_ids()),
-                    OrderStatusLog.status.in_(["wydrukowano", "spakowano", "wyslano", "w_transporcie", "w_punkcie"]),
+                    OrderStatusLog.status.in_(TRACKED_STATUSES),
                     Order.delivery_package_nr.isnot(None),
                     Order.delivery_package_nr != "",
                 )
@@ -327,50 +337,6 @@ def sync_parcel_statuses() -> Dict[str, int]:
         stats["errors"] += 1
     
     return stats
-
-
-def get_tracking_history(order_id: str) -> Optional[Dict]:
-    """
-    Pobierz szczegółową historię śledzenia dla konkretnego zamówienia.
-    
-    Args:
-        order_id: ID zamówienia
-        
-    Returns:
-        Słownik z historią śledzenia lub None jeśli brak danych
-    """
-    try:
-        access_token = settings_store.get("ALLEGRO_ACCESS_TOKEN")
-        if not access_token:
-            logger.error("Brak tokena dostępu Allegro")
-            return None
-        
-        with get_session() as db:
-            order = db.query(Order).filter(Order.order_id == order_id).first()
-            
-            if not order or not order.delivery_package_nr:
-                logger.warning(f"Brak numeru przesyłki dla zamówienia {order_id}")
-                return None
-            
-            carrier_id = get_carrier_id(order.delivery_method)
-            if not carrier_id:
-                logger.warning(f"Nie rozpoznano przewoźnika: {order.delivery_method}")
-                return None
-            
-            tracking_data = allegro_api.fetch_parcel_tracking(
-                access_token,
-                carrier_id,
-                [order.delivery_package_nr]
-            )
-            
-            if tracking_data.get("waybills"):
-                return tracking_data["waybills"][0]
-            
-            return None
-    
-    except Exception as e:
-        logger.error(f"Błąd podczas pobierania historii śledzenia dla {order_id}: {e}", exc_info=True)
-        return None
 
 
 if __name__ == "__main__":

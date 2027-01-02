@@ -1,7 +1,6 @@
 import os
 from contextlib import contextmanager
 import logging
-from pathlib import Path
 import secrets
 import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
@@ -35,7 +34,6 @@ SessionLocal = None
 _is_postgres = False
 
 
-MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 
 SQLITE_CONNECT_ARGS = {"check_same_thread": False, "timeout": 5}
 # WAL mode - wymaga montowania katalogu (nie pojedynczego pliku) w Docker

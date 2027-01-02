@@ -545,24 +545,3 @@ def initiate_refund(
     except requests.RequestException as e:
         logger.error("Blad HTTP przy inicjowaniu zwrotu %s: %s", return_id or "<synthetic>", e)
         return False, f"Blad polaczenia z Allegro: {e}", None
-
-
-def get_refund_status(access_token: str, return_id: str) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[str]]:
-    """
-    Sprawdz status zwrotu pieniedzy.
-    
-    Args:
-        access_token: Token dostepu Allegro
-        return_id: ID zwrotu w Allegro
-    
-    Returns:
-        Tuple (status, dane_refundu, blad)
-    """
-    return_data, error = get_customer_return(access_token, return_id)
-    if error:
-        return None, None, error
-    
-    status = return_data.get("status")
-    refund = return_data.get("refund", {})
-    
-    return status, refund, None

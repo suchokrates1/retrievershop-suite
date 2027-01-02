@@ -323,11 +323,9 @@ def edit_order_item_variant(
             old_name=old_name,
             new_name=new_name,
         )
-        if correction.get("skipped"):
-            pass
-        elif correction.get("success"):
+        if correction.get("success"):
             correction_number = correction.get("invoice_number")
-        else:
+        elif not correction.get("skipped"):
             correction_errors = list(correction.get("errors") or [])
     except Exception as exc:
         logger.error("Blad korekty wariantu dla %s: %s", order_id, exc)

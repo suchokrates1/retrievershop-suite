@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 from decimal import Decimal
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from magazyn.db import get_session
 from magazyn.models.orders import Order, OrderProduct

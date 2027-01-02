@@ -77,18 +77,11 @@ class AgentConfig:
     db_file: str
     lock_file: str
     base_url: str = ""
-    legacy_printed_file: Optional[str] = None
-    legacy_queue_file: Optional[str] = None
-    legacy_db_file: Optional[str] = None
     api_rate_limit_calls: int = 60
     api_rate_limit_period: float = 60.0
-    api_retry_attempts: int = 3
-    api_retry_backoff_initial: float = 1.0
-    api_retry_backoff_max: float = 30.0
 
     @classmethod
     def from_settings(cls, cfg: Any) -> "AgentConfig":
-        base_dir = os.path.dirname(os.path.dirname(__file__))
         log_file = cfg.LOG_FILE
         lock_file = os.getenv(
             "AGENT_LOCK_FILE",
@@ -111,16 +104,8 @@ class AgentConfig:
             log_file=log_file,
             db_file=getattr(cfg, "DB_PATH", settings.DB_PATH),
             lock_file=lock_file,
-            legacy_printed_file=os.path.join(base_dir, "printed_orders.txt"),
-            legacy_queue_file=os.path.join(base_dir, "queued_labels.jsonl"),
-            legacy_db_file=os.path.abspath(
-                os.path.join(base_dir, os.pardir, "printer", "data.db")
-            ),
             api_rate_limit_calls=int(cfg.API_RATE_LIMIT_CALLS),
             api_rate_limit_period=float(cfg.API_RATE_LIMIT_PERIOD),
-            api_retry_attempts=int(cfg.API_RETRY_ATTEMPTS),
-            api_retry_backoff_initial=float(cfg.API_RETRY_BACKOFF_INITIAL),
-            api_retry_backoff_max=float(cfg.API_RETRY_BACKOFF_MAX),
         )
 
     def with_updates(self, **kwargs: Any) -> "AgentConfig":

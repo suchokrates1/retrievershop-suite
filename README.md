@@ -12,7 +12,7 @@ This repository contains the code for the RetrieverShop warehouse application wi
 - **Sales Recording** - Log sales with automatic cost calculation and profit margins
 - **Invoice Import** - Parse Excel/PDF invoices and import product data
 - **Allegro Integration** - OAuth authentication, offer synchronization, price monitoring
-- **Real-time Discussions** - WebSocket-powered messaging with Allegro buyers
+- **Discussions** - Messaging with Allegro buyers, refreshed automatically
 - **Automatic Printing** - Background agent for order label printing
 - **Reports & Analytics** - Weekly/monthly sales reports with visual charts
 - **Multi-user Support** - Role-based access with secure authentication
@@ -76,9 +76,6 @@ This repository contains the code for the RetrieverShop warehouse application wi
 | `LOG_FILE` | Path to the agent log file |
 | `API_RATE_LIMIT_CALLS` | Maximum API calls allowed per rate limiting window |
 | `API_RATE_LIMIT_PERIOD` | Length in seconds of the rate limiting window |
-| `API_RETRY_ATTEMPTS` | Number of attempts performed for failed API calls |
-| `API_RETRY_BACKOFF_INITIAL` | Initial delay in seconds before retrying API calls |
-| `API_RETRY_BACKOFF_MAX` | Maximum delay in seconds between API retries |
 | `DB_PATH` | Path to the SQLite database file |
 | `POSTGRES_PASSWORD` | Password for the PostgreSQL service used by Docker Compose |
 | `DATABASE_URL` | Optional SQLAlchemy database URL; Docker Compose derives it from `POSTGRES_PASSWORD` |
@@ -137,9 +134,7 @@ not appear on this page.
 - **Real-time Discussions** - Two-way messaging system with buyers:
   - **Messaging API** - Standard buyer-seller messages
   - **Issues API** - Handle disputes and claims
-  - **WebSocket Support** - Live message updates without page refresh
   - **Attachment Handling** - Send/receive images and documents
-  - **Typing Indicators** - See when buyers are composing messages
 
 ### Obtaining tokens
 
@@ -173,7 +168,7 @@ Navigate to `/discussions` after logging in to view all message threads.
 ### Features
 
 - **Unified Interface** - View both standard messages and issues in one place
-- **Real-time Updates** - New messages appear instantly via WebSocket
+- **Automatic refresh** - New messages appear without reloading the page
 - **Thread Management** - Mark as read/unread, filter by status
 - **Rich Messaging** - Send text with image/document attachments
 - **Search & Filter** - Find specific conversations quickly
@@ -215,20 +210,9 @@ The project is developed and tested using **Python 3.12**.
 
 ## Database migrations
 
-### Index and foreign key improvements
-
-The `add_indexes_and_foreign_keys` migration rebuilds several tables to add
-database-level `ON DELETE` behaviour and supporting indexes used by Allegro
-synchronisation and sales reports. During the upgrade SQLite recreates the
-`product_sizes`, `purchase_batches`, `sales`, `allegro_offers` and
-`allegro_price_history` tables in place and copies existing data. Depending on
-the size of these tables the migration can momentarily lock the database file.
-
-The `sales.product_id` and `allegro_offers.product_id` columns now allow `NULL`
-values. Existing rows retain their identifiers, but when the related product is
-deleted future rows automatically clear the relationship instead of raising a
-foreign-key error. Historical price samples and offers remain accessible even if
-the referenced product size disappears.
+The schema is managed only by Alembic (`migrations/versions`). The container runs
+`alembic upgrade head` before starting Gunicorn. Alembic needs PostgreSQL; the
+tests create their SQLite database directly from the models.
 
 ## Running with Docker Compose
 
@@ -262,28 +246,6 @@ The Docker Compose stack uses the bundled PostgreSQL service. Set
 `postgresql://magazyn:<password>@postgres:5432/magazyn`. SQLite remains useful
 for lightweight local runs outside Docker through `DB_PATH`.
 
-## Database migration
-
-The project now uses SQLAlchemy for all database interactions. Existing
-SQLite databases remain compatible with the new ORM models. When upgrading,
-install the updated requirements and initialise the database once using the
-new command:
-
-```bash
-pip install -r magazyn/requirements.txt
-python -m magazyn.app init_db
-```
-
-The `init_db` argument runs the database initialisation and exits without
-starting the server. No data is removed during this step. The application can then be started as
-before using the same database file.
-
-Running a newer version of the application on an older database file will
-automatically add missing columns (for example the `barcode` column in the
-`product_sizes` table) during startup. Any tables introduced in new versions
-are created on each launch because `init_db()` now runs every time the
-application starts.
-
 ## Importing invoices
 
 The **Import faktury** page accepts Excel or PDF invoices. PDF files produced
@@ -303,11 +265,6 @@ This element sets `overflow-x: auto` so the table can be scrolled
 horizontally when it grows wider than the screen. Size columns use a fixed
 width of 100&nbsp;px (see `static/styles.css`) to keep the quantity buttons
 visible without cutting off content.
-
-## Frontend assets
-
-The barcode scanner uses Quagga 0.12.1 bundled as `static/quagga.min.js` so the
-page works even without internet access.
 
 ## License
 

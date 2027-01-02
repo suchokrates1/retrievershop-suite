@@ -21,13 +21,11 @@ from .services.print_agent_lifecycle import (
     stop_agent_thread as _stop_agent_thread,
 )
 from .services.print_agent_notifications import PrintAgentNotifier, notify_messenger
-from .services.print_agent_retry import enforce_rate_limit, new_call_window, retry_call
+from .services.print_agent_retry import new_call_window, retry_call
 from .services.print_agent_storage import PrintAgentStorage, SuccessMarker
-from .services.print_agent_tracking import PrintAgentTrackingService
 from .services.printing import CupsPrinter
 from .services.runtime import BackgroundThreadRuntime, HeartbeatFileLock
 from .allegro_token_refresher import token_refresher
-from .status_config import ALLEGRO_TRACKING_MAP
 from .allegro_api.shipment_management import (
     cancel_shipment,
     create_shipment,
@@ -40,7 +38,7 @@ from .allegro_api.fulfillment import (
     add_shipment_tracking,
     update_fulfillment_status,
 )
-from .workers import TrackingWorker, MessagingWorker, ReportWorker
+from .workers import MessagingWorker, ReportWorker
 from .metrics import (
     PRINT_AGENT_DOWNTIME_SECONDS,
     PRINT_AGENT_RETRIES_TOTAL,
@@ -178,17 +176,9 @@ class LabelAgent:
     # ------------------------------------------------------------------
     # Validation and persistence helpers
     # ------------------------------------------------------------------
-    def _read_heartbeat(self) -> Optional[datetime]:
-        return self._heartbeat_lock.read_heartbeat()
 
     def _write_heartbeat(self) -> None:
         self._heartbeat_lock.write_heartbeat()
-
-    def _clear_heartbeat(self) -> None:
-        self._heartbeat_lock.clear_heartbeat()
-
-    def _cleanup_orphaned_lock(self) -> None:
-        self._heartbeat_lock.cleanup_orphaned_lock()
 
     def _retry(
         self,
@@ -266,19 +256,6 @@ class LabelAgent:
     # ------------------------------------------------------------------
     # External integrations
     # ------------------------------------------------------------------
-    def _maybe_log_api_summary(self) -> None:
-        integrations.maybe_log_api_summary(self)
-
-    def _enforce_rate_limit(self) -> None:
-        enforce_rate_limit(
-            max_calls=max(0, self.config.api_rate_limit_calls),
-            window=self.config.api_rate_limit_period,
-            call_times=self._api_call_times,
-            lock=self._rate_limit_lock,
-            stop_event=self._stop_event,
-            downtime_metric=PRINT_AGENT_DOWNTIME_SECONDS,
-            logger=self.logger,
-        )
 
     def get_orders(self) -> List[Dict[str, Any]]:
         return integrations.get_orders(self)
@@ -383,15 +360,6 @@ class LabelAgent:
     def send_messenger_message(self, data: Dict[str, Any], print_success: bool = True) -> None:
         self.notifier.send_messenger_message(data, print_success=print_success)
 
-    def _check_tracking_statuses(self) -> None:
-        """Sprawdz i zaktualizuj statusy przesylek przez Allegro Tracking API."""
-        service = PrintAgentTrackingService(
-            logger=self.logger,
-            resolve_carrier_id=self._resolve_carrier_id,
-            tracking_map=ALLEGRO_TRACKING_MAP,
-        )
-        service.check_tracking_statuses()
-
     def is_quiet_time(self) -> bool:
         now = datetime.now(ZoneInfo(self.config.timezone)).time()
         start = self.config.quiet_hours_start
@@ -399,9 +367,6 @@ class LabelAgent:
         if start <= end:
             return start <= now < end
         return now >= start or now < end
-
-    def _report_service(self):
-        return loop_services.report_service(self)
 
     def _send_periodic_reports(self) -> None:
         loop_services.send_periodic_reports(self)
@@ -424,13 +389,10 @@ class LabelAgent:
     def _agent_loop(self) -> None:
         loop_services.agent_loop(self)
 
-    def _run_print_iteration(self) -> None:
-        loop_services.run_print_iteration(self)
-
     def start_agent_thread(self) -> bool:
         return _start_agent_thread(
             self,
-            worker_factories=(TrackingWorker, MessagingWorker, ReportWorker),
+            worker_factories=(MessagingWorker, ReportWorker),
         )
 
     def _notify_messenger(self, data: Dict[str, Any], print_success: bool) -> None:
@@ -442,4 +404,3 @@ class LabelAgent:
 
 
 __all__ = ["LabelAgent"]
-

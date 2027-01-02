@@ -74,16 +74,6 @@ class BaseWorker:
         return self._thread is not None and self._thread.is_alive()
 
 
-class TrackingWorker(BaseWorker):
-    """Sprawdza statusy przesylek przez Allegro Tracking API."""
-
-    def __init__(self, agent: LabelAgent):
-        super().__init__("tracking", 900, agent)  # 15 min
-
-    def _run(self) -> None:
-        self.agent._check_tracking_statuses()
-
-
 class MessagingWorker(BaseWorker):
     """Synchronizuje dyskusje i wiadomosci Allegro."""
 

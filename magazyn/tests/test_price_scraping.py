@@ -369,14 +369,6 @@ def test_resolve_gross_prices_sources():
     assert (gross, source) == (119.99, "as_is")
 
 
-def test_is_block_page_text_detects_captcha_and_robot():
-    from magazyn.services.allegro_price_scraper.cdp import is_block_page_text
-
-    assert is_block_page_text("Potwierdz ze nie jestes robotem - captcha")
-    assert is_block_page_text("Access Denied")
-    assert not is_block_page_text("Inne oferty produktu 187,80 zł")
-
-
 def test_open_offer_page_retries_via_google(monkeypatch):
     from magazyn.services.allegro_price_scraper import checker as checker_mod
 

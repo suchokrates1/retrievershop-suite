@@ -256,8 +256,8 @@ class OrderDetailBuilder:
     def calculate_purchase_cost(self, order: Order) -> tuple[Decimal, bool]:
         """Oblicz koszt zakupu produktow w zamowieniu (delegacja do FinancialCalculator).
 
-        Zwraca (koszt, czy_w_pelni_realny). "Realny" = policzony z faktycznej
-        ceny partii FIFO zdjetej przy wysylce (Sale.purchase_cost), a nie z
+        Zwraca (koszt, czy_w_pelni_realny). "Realny" = policzony ze
+        sredniej ceny zakupu w chwili wysylki (Sale.purchase_cost), a nie z
         szacunku opartego o cene najnowszej dostawy (patrz
         FinancialCalculator.get_purchase_cost_for_order).
         """

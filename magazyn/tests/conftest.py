@@ -105,9 +105,6 @@ def app(tmp_path, monkeypatch, _empty_database):
         ("LOG_LEVEL", "DEBUG"),
         ("API_RATE_LIMIT_CALLS", "60"),
         ("API_RATE_LIMIT_PERIOD", "60.0"),
-        ("API_RETRY_ATTEMPTS", "3"),
-        ("API_RETRY_BACKOFF_INITIAL", "1.0"),
-        ("API_RETRY_BACKOFF_MAX", "30.0"),
         ("SECRET_KEY", "test-secret-key"),
         ("COMMISSION_ALLEGRO", "10.0"),
         ("ALERT_EMAIL", "test@example.com"),
@@ -170,8 +167,11 @@ def app(tmp_path, monkeypatch, _empty_database):
 
 
 @pytest.fixture
-def allegro_tokens():
-    """Helper fixture to set Allegro OAuth tokens for a test."""
+def allegro_tokens(app):
+    """Helper fixture to set Allegro OAuth tokens for a test.
+
+    Zalezy od ``app``, bo tokeny trafiaja do bazy tego testu.
+    """
 
     from magazyn.env_tokens import update_allegro_tokens, clear_allegro_tokens
 

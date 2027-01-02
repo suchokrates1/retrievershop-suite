@@ -266,6 +266,8 @@ def test_stats_profit_returns_summary(client, app, login, monkeypatch):
     monkeypatch.setattr(stats_module, "FinancialCalculator", _FakeCalculator)
     monkeypatch.setattr(stats_module.settings_store, "get", lambda key, default=None: "token" if key == "ALLEGRO_ACCESS_TOKEN" else default)
 
+    monkeypatch.setattr("magazyn.allegro_api.get_period_ads_cost", lambda *_: {"total_cost": 0})
+
     response = client.get("/api/stats/profit")
     assert response.status_code == 200
 

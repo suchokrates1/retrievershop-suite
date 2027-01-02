@@ -4,7 +4,6 @@ import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 from collections.abc import Mapping
-from urllib.parse import urlparse, parse_qs
 
 from requests.exceptions import HTTPError
 from sqlalchemy import or_
@@ -21,7 +20,6 @@ from .metrics import ALLEGRO_SYNC_ERRORS_TOTAL
 from .domain import allegro_prices
 from .domain.allegro_offer_upsert import upsert_offer_from_api
 from .settings_store import settings_store, SettingsPersistenceError
-from .utils import parse_optional_int
 
 logger = logging.getLogger(__name__)
 
@@ -359,48 +357,6 @@ def sync_offers():
     return {"fetched": fetched_count, "matched": matched_count, "trend_report": trend_report}
 
 
-def _extract_from_href(href):
-    try:
-        query = parse_qs(urlparse(href).query)
-    except Exception:
-        return None, None
-    offset = None
-    limit = None
-    offset_values = query.get("offset")
-    if offset_values:
-        offset = parse_optional_int(offset_values[0])
-    limit_values = query.get("limit")
-    if limit_values:
-        limit = parse_optional_int(limit_values[0])
-    return offset, limit
-
-
-def _extract_pagination(next_data, current_limit):
-    next_offset = None
-    next_limit = current_limit
-
-    if isinstance(next_data, Mapping):
-        next_offset = parse_optional_int(next_data.get("offset"))
-        new_limit = parse_optional_int(next_data.get("limit"))
-        if new_limit is not None:
-            next_limit = new_limit
-        href = next_data.get("href")
-        if href:
-            href_offset, href_limit = _extract_from_href(href)
-            if href_limit is not None:
-                next_limit = href_limit
-            if next_offset is None:
-                next_offset = href_offset
-    elif isinstance(next_data, str):
-        href_offset, href_limit = _extract_from_href(next_data)
-        if href_limit is not None:
-            next_limit = href_limit
-        next_offset = href_offset
-
-    return next_offset, next_limit
-
-
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     sync_offers()
-

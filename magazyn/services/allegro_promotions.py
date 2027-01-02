@@ -89,28 +89,6 @@ def _get_headers(access_token: str) -> Dict[str, str]:
     }
 
 
-def fetch_offer_promo_options(access_token: str, offer_id: str) -> Optional[Dict[str, Any]]:
-    """
-    Pobiera opcje promowania dla pojedynczej oferty.
-    
-    Returns:
-        Dict z danymi promo-options lub None w przypadku błędu
-    """
-    url = f'{API_BASE_URL}/sale/offers/{offer_id}/promo-options'
-    headers = _get_headers(access_token)
-    
-    try:
-        response = requests.get(url, headers=headers, timeout=DEFAULT_TIMEOUT)
-        if response.status_code == 200:
-            return response.json()
-        else:
-            logger.warning(f"Błąd pobierania promo-options dla {offer_id}: {response.status_code}")
-            return None
-    except requests.RequestException as e:
-        logger.error(f"Błąd połączenia przy pobieraniu promo-options: {e}")
-        return None
-
-
 def fetch_all_promo_options(access_token: str, limit: int = 5000) -> List[Dict[str, Any]]:
     """
     Pobiera opcje promowania dla wszystkich ofert sprzedawcy.
@@ -165,11 +143,6 @@ def fetch_offer_info(access_token: str, offer_id: str) -> Dict[str, str]:
         pass
     
     return {'name': f'Oferta {offer_id}', 'publication_status': 'UNKNOWN'}
-
-
-def fetch_offer_name(access_token: str, offer_id: str) -> str:
-    """Pobiera nazwe oferty z Allegro API (kompatybilnosc wsteczna)."""
-    return fetch_offer_info(access_token, offer_id)['name']
 
 
 def get_promotions_summary(access_token: Optional[str] = None) -> PromoSummary:

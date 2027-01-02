@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta
 from decimal import Decimal
-from unittest.mock import patch
 
 from magazyn.db import get_session
 from magazyn.inpost_api.returns import returns_credentials_configured
@@ -15,8 +13,6 @@ from magazyn.services.return_ship_instructions import (
     METHOD_INPOST,
     METHOD_SELF,
     choose_return_ship_method,
-    ensure_instruction_token,
-    get_instructions_payload,
 )
 from magazyn.services.return_woo import upsert_return_from_woo_withdrawal
 
