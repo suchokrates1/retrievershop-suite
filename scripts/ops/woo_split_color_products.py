@@ -12,7 +12,6 @@ import argparse
 import json
 import logging
 import os
-import sys
 from collections import defaultdict
 from typing import Any, Optional
 
@@ -22,7 +21,7 @@ from magazyn.db import configure_engine, get_session
 from magazyn.models.products import Product, ProductSize
 from magazyn.services import woo_catalog_sync as sync_mod
 from magazyn.services.woo_catalog_sync import _sync_one_family
-from magazyn.services.woo_product_naming import canonical_woo_product_name, product_family_key
+from magazyn.services.woo_product_naming import canonical_woo_product_name
 from magazyn.woocommerce_api import WooClient, WooClientError
 
 logger = logging.getLogger("woo_split")

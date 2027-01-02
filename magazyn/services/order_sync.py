@@ -116,7 +116,7 @@ def _copy_order_fields(order: Order, order_data: dict) -> None:
     order.customer_name = order_data.get("customer") or order_data.get("delivery_fullname")
     order.delivery_method = order_data.get("shipping") or order_data.get("delivery_method")
     order.confirmed = order_data.get("confirmed", False)
-    order.want_invoice = order_data.get("want_invoice") == "1"
+    order.want_invoice = order_data.get("want_invoice") in ("1", True)
     order.currency = order_data.get("currency", "PLN")
     order.payment_method_cod = order_data.get("payment_method_cod") in ("1", True, 1)
     products = order_data.get("products", [])

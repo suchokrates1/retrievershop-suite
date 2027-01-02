@@ -77,7 +77,7 @@ def main() -> None:
             print(f"  Fulfillment status: {fulfillment.get('status')}")
             print(f"  Internal status wyliczony: {internal_status}")
             print(f"  Delivery.smart: {delivery.get('smart')}, method: {(delivery.get('method') or {}).get('name')}")
-            print(f"  Produkty:")
+            print("  Produkty:")
             for p in order_data.get("products", []):
                 print(f"    - {p.get('name')} x{p.get('quantity')} ean={p.get('ean')} price_brutto={p.get('price_brutto')}")
             print()

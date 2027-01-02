@@ -7,7 +7,6 @@ Run locally or: docker exec -i retrievershop-magazyn python - < scripts/ops/tipt
 from __future__ import annotations
 
 import json
-import sys
 
 import requests
 

@@ -154,3 +154,40 @@ def test_spakowanie_jest_w_odpowiedzi_skanu(client, login, paczka):
         for _ in range(2)
     ]
     assert scans == [{"done": 1, "total": 2}, {"done": 2, "total": 2}]
+
+
+def test_bestsellery_maja_stala_liczbe_zapytan(app):
+    from sqlalchemy import event
+
+    def queries(variants: int) -> tuple[int, list[dict]]:
+        with get_session() as db:
+            for number in range(variants):
+                product = Product(category="Szelki", series=f"Seria {variants}-{number}", color="Czarny")
+                product.sizes = [ProductSize(size="M", quantity=1)]
+                order_id = f"B-{variants}-{number}"
+                db.add_all([product, Order(order_id=order_id, platform="allegro", date_add=1, payment_done=10)])
+                db.flush()
+                db.add(OrderProduct(
+                    order_id=order_id, name="x", quantity=number + 1, price_brutto=5,
+                    product_size_id=product.sizes[0].id,
+                ))
+                db.add(OrderStatusLog(order_id=order_id, status="wydrukowano"))
+        count = 0
+
+        def counted(*_args):
+            nonlocal count
+            count += 1
+
+        with get_session() as db:
+            engine = db.get_bind()
+            event.listen(engine, "before_cursor_execute", counted)
+            try:
+                items = DashboardService(db, settings_store).get_bestsellers(limit=5)
+            finally:
+                event.remove(engine, "before_cursor_execute", counted)
+        return count, items
+
+    few, _ = queries(2)
+    many, items = queries(12)
+    assert few == many
+    assert [item["quantity"] for item in items] == [12, 11, 10, 9, 8]

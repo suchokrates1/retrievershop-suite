@@ -64,9 +64,8 @@ def inspect(access: str, page: str, live: bool = False):
     if live:
         # live is separate endpoint nuance — standard inspect is enough; use inspectionResult
         pass
-    enc = urllib.parse.quote(SITE, safe="")
     return api(
-        f"https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+        "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
         access,
         method="POST",
         data=json.dumps(body).encode(),

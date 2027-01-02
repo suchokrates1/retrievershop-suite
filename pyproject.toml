@@ -5,3 +5,7 @@ markers = [
     "ui: testy UI Playwright z lokalnym serwerem Flask",
     "production: testy reczne przeciw zywej produkcji (nie uruchamiac w CI)",
 ]
+
+[tool.ruff.lint]
+# Same bledy (nieuzywane i nieznane nazwy, skladnia), bez regul stylu.
+select = ["E9", "F"]

@@ -3,6 +3,7 @@
 <h1>Powiąż aukcję</h1>
 <p><strong>{{ offer.title }}</strong> (ID: {{ offer.offer_id }})</p>
 <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="mb-3">
         <label for="product_size_id" class="label-text">ID rozmiaru produktu</label>
         <input type="number" name="product_size_id" id="product_size_id" class="input input-bordered w-full" value="{{ offer.product_size_id }}">

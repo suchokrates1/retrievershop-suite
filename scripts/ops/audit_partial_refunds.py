@@ -15,7 +15,7 @@ from magazyn import allegro_api
 from magazyn.settings_store import settings_store
 from magazyn.db import get_session
 from magazyn.models.orders import Order, OrderProduct
-from magazyn.models.returns import Return, ReturnStatusLog
+from magazyn.models.returns import Return
 from magazyn.allegro_api.refunds import build_partial_refund_details, build_checkout_refund_details
 
 
@@ -49,11 +49,6 @@ def _order_refund_amounts_from_logs() -> dict[str, float]:
     log_path = "/app/agent.log"
     if not os.path.exists(log_path):
         return by_order
-    pair_re = re.compile(
-        r"kwota=([\d.]+) PLN, refund_id=[^\n]+?\n"
-        r".*?Zwrot pieniedzy dla zamowienia (\S+) przetworzony",
-        re.DOTALL,
-    )
     line_re = re.compile(
         r"Zwrot pieniedzy zainicjowany: return_id=([^,]+), kwota=([\d.]+) PLN"
     )
@@ -127,7 +122,6 @@ def audit_partial_returns(limit: int = 200) -> dict:
             )
 
             partial_rows = []
-            full_rows = []
 
             for ret in returns:
                 items = json.loads(ret.items_json or "[]")

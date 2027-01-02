@@ -1,74 +1,87 @@
 name: Run Tests
 
+# Jedna definicja testow: recznie i jako pierwszy krok wdrozenia (deploy.yml).
 on:
   workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PYTHONPATH: ${{ github.workspace }}
+  SECRET_KEY: test-ci-key
 
 jobs:
-  test:
-    name: Python Tests
-    runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        python-version: ['3.10', '3.11', '3.12']
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
-
-      - name: Run pytest
-        run: |
-          export PYTHONPATH="${PYTHONPATH}:$(pwd)"
-          pytest magazyn/tests/ -v -m "not e2e and not production" --cov=magazyn --cov-report=xml --cov-report=term
-
-      - name: Upload coverage to Codecov
-        if: matrix.python-version == '3.12'
-        uses: codecov/codecov-action@v5
-        with:
-          file: ./coverage.xml
-          flags: unittests
-          name: codecov-umbrella
-          fail_ci_if_error: false
-
   lint:
-    name: Code Quality
+    name: Bledy w kodzie (ruff)
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
-      - name: Install linting tools
+      - name: Ruff
         run: |
-          pip install flake8 black isort
+          pip install "$(grep '^ruff==' requirements-dev.txt)"
+          ruff check .
 
-      - name: Run flake8
-        run: |
-          flake8 magazyn/ --count --select=E9,F63,F7,F82 --show-source --statistics
+  unit:
+    name: Testy jednostkowe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: magazyn_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d magazyn_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Check code formatting with black
-        run: |
-          black --check magazyn/ || echo "⚠️ Code formatting issues found. Run 'black magazyn/' locally."
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
 
-      - name: Check import sorting with isort
+      - name: Instalacja zaleznosci
+        run: pip install -r requirements-dev.txt
+
+      - name: Uruchomienie testow
+        env:
+          DB_PATH: /tmp/test_magazyn.db
+          TEST_POSTGRES_URL: postgresql://test:test@localhost:5432/magazyn_test
+        run: pytest magazyn/tests -q --tb=short -m "not e2e and not production" --cov=magazyn --cov-report=term:skip-covered
+
+  e2e:
+    name: Testy E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalacja zaleznosci
         run: |
-          isort --check-only magazyn/ || echo "⚠️ Import sorting issues found. Run 'isort magazyn/' locally."
+          pip install -r requirements-dev.txt
+          playwright install --with-deps chromium
+
+      - name: Uruchomienie testow E2E
+        env:
+          DB_PATH: /tmp/test_magazyn_e2e.db
+        run: pytest magazyn/tests -m "e2e and not production" --browser chromium -q --tb=short

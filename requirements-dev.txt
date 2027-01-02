@@ -15,3 +15,5 @@ pytest-flask
 pytest-cov
 pytest-playwright
 playwright
+
+ruff==0.17.8

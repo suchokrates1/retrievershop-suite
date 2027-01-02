@@ -567,68 +567,55 @@ class DashboardService:
         zamiast po nazwie zamowienia, bo oferty wariantowe Allegro maja
         ta sama nazwe dla wszystkich wariantow.
         """
-        date_filter = []
+        filters = [self._sold_order_clause()]
         if from_timestamp:
-            date_filter.append(Order.date_add >= from_timestamp)
+            filters.append(Order.date_add >= from_timestamp)
+        quantity = func.sum(OrderProduct.quantity)
+        totals = (
+            quantity,
+            func.sum(OrderProduct.price_brutto * OrderProduct.quantity),
+            func.count(func.distinct(OrderProduct.order_id)),
+        )
+
+        matched = self.db.query(OrderProduct.product_size_id, *totals).join(Order).filter(
+            OrderProduct.product_size_id.isnot(None), *filters
+        ).group_by(OrderProduct.product_size_id).order_by(quantity.desc()).limit(limit).all()
+        sizes = {
+            size.id: size
+            for size in self.db.query(ProductSize)
+            .options(joinedload(ProductSize.product))
+            .filter(ProductSize.id.in_([row[0] for row in matched]))
+        }
+        unmatched = self.db.query(OrderProduct.name, OrderProduct.ean, *totals).join(Order).filter(
+            OrderProduct.product_size_id.is_(None), *filters
+        ).group_by(
+            OrderProduct.name, OrderProduct.ean
+        ).order_by(quantity.desc()).limit(limit).all()
+
+        def item(name, short_name, ean, product_id, sold, revenue, orders):
+            return {
+                'name': name,
+                'short_name': short_name,
+                'ean': ean,
+                'quantity': int(sold or 0),
+                'revenue': float(revenue or 0),
+                'orders': int(orders or 0),
+                'product_id': product_id,
+            }
 
         items = []
-
-        # --- 1. Dopasowane produkty (product_size_id != NULL) ---
-        matched_q = self.db.query(
-            OrderProduct.product_size_id,
-            func.sum(OrderProduct.quantity).label('total_qty'),
-            func.sum(OrderProduct.price_brutto * OrderProduct.quantity).label('total_revenue'),
-            func.count(func.distinct(OrderProduct.order_id)).label('order_count')
-        ).join(Order).filter(
-            OrderProduct.product_size_id.isnot(None),
-            self._sold_order_clause(),
-            *date_filter
-        ).group_by(OrderProduct.product_size_id).all()
-
-        for ps_id, qty, revenue, order_cnt in matched_q:
-            ps = self.db.query(ProductSize).filter(ProductSize.id == ps_id).first()
-            if not ps:
+        for size_id, *sold in matched:
+            size = sizes.get(size_id)
+            if size is None:
                 continue
-            prod = self.db.query(Product).filter(Product.id == ps.product_id).first()
-            product_id = ps.product_id
-            short_name = size_short_name(ps)
+            short_name = size_short_name(size)
+            name = f"{size.product.name} {size.size}" if size.product else short_name
+            items.append(item(name, short_name, size.barcode, size.product_id, *sold))
+        for name, ean, *sold in unmatched:
+            name = name or 'Brak nazwy'
+            items.append(item(name, name[:40], ean, None, *sold))
 
-            items.append({
-                'name': f"{prod.name} {ps.size}" if prod else short_name,
-                'short_name': short_name,
-                'ean': ps.barcode,
-                'quantity': int(qty or 0),
-                'revenue': float(revenue or 0),
-                'orders': int(order_cnt or 0),
-                'product_id': product_id,
-            })
-
-        # --- 2. Niedopasowane produkty (product_size_id IS NULL) ---
-        unmatched_q = self.db.query(
-            OrderProduct.name.label('order_name'),
-            OrderProduct.ean,
-            func.sum(OrderProduct.quantity).label('total_qty'),
-            func.sum(OrderProduct.price_brutto * OrderProduct.quantity).label('total_revenue'),
-            func.count(func.distinct(OrderProduct.order_id)).label('order_count')
-        ).join(Order).filter(
-            OrderProduct.product_size_id.is_(None),
-            self._sold_order_clause(),
-            *date_filter
-        ).group_by(OrderProduct.name, OrderProduct.ean).all()
-
-        for order_name, ean, qty, revenue, order_cnt in unmatched_q:
-            items.append({
-                'name': order_name or 'Brak nazwy',
-                'short_name': (order_name or 'Brak nazwy')[:40],
-                'ean': ean,
-                'quantity': int(qty or 0),
-                'revenue': float(revenue or 0),
-                'orders': int(order_cnt or 0),
-                'product_id': None,
-            })
-
-        # Sortuj po ilosci i zwroc top N
-        items.sort(key=lambda x: x['quantity'], reverse=True)
+        items.sort(key=lambda row: row['quantity'], reverse=True)
         return items[:limit]
 
     def get_slow_movers(self, limit: int = 10) -> List[Dict[str, Any]]:

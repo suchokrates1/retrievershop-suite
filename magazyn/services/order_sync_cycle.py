@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any, Callable, Optional
 
 
@@ -26,18 +27,25 @@ class OrderSyncCycle:
 
     def run(self, app: Any) -> None:
         with app.app_context():
-            self.run_data_integrity_canary()
-            self.run_allegro_events_sync(app)
-            self.run_woo_orders_sync()
-            self.run_parcel_tracking_sync()
-            self.run_profit_cache_refresh(app)
-            self.run_allegro_fulfillment_sync(app)
-            self.run_returns_sync()
-            self.run_invoice_processing()
-            self.run_notification_retry()
-            self.run_unpaid_auto_cancel()
-            self.run_allegro_ratings_snapshot()
-            self.run_daily_offer_and_promo_sync()
+            for step in (
+                self.run_data_integrity_canary,
+                partial(self.run_allegro_events_sync, app),
+                self.run_woo_orders_sync,
+                self.run_parcel_tracking_sync,
+                partial(self.run_profit_cache_refresh, app),
+                partial(self.run_allegro_fulfillment_sync, app),
+                self.run_returns_sync,
+                self.run_invoice_processing,
+                self.run_notification_retry,
+                self.run_unpaid_auto_cancel,
+                self.run_allegro_ratings_snapshot,
+                self.run_daily_offer_and_promo_sync,
+            ):
+                # Blad jednego kroku nie zatrzymuje faktur ani zwrotow.
+                try:
+                    step()
+                except Exception as exc:
+                    self.logger.error("Blad kroku synchronizacji: %s", exc, exc_info=True)
 
     def run_data_integrity_canary(self) -> None:
         """Wykryj nagly, nienaturalny spadek liczby rekordow w bazie (patrz

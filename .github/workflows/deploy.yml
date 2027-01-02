@@ -17,65 +17,15 @@ env:
 
 jobs:
   test:
-    name: Testy jednostkowe
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Instalacja zaleznosci
-        run: |
-          pip install -r requirements-dev.txt
-
-      - name: Uruchomienie testow
-        env:
-          DB_PATH: /tmp/test_magazyn.db
-          SECRET_KEY: test-ci-key
-        run: |
-          export PYTHONPATH="${PYTHONPATH}:$(pwd)"
-          pytest magazyn/tests/ -q --tb=line -m "not e2e and not production" --ignore=magazyn/tests/e2e
-
-  e2e:
-    name: Testy E2E (Playwright)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Instalacja zaleznosci
-        run: |
-          pip install -r requirements-dev.txt
-          playwright install --with-deps chromium
-
-      - name: Uruchomienie testow E2E
-        env:
-          DB_PATH: /tmp/test_magazyn_e2e.db
-          SECRET_KEY: test-ci-e2e-key
-          CI: "true"
-        run: |
-          export PYTHONPATH="${PYTHONPATH}:$(pwd)"
-          pytest \
-            magazyn/tests/e2e/ \
-            magazyn/tests/test_stocktake_ui.py \
-            -m e2e \
-            --browser chromium \
-            -q --tb=short
+    name: Testy
+    uses: ./.github/workflows/test.yml
 
   # Obraz multi-arch: amd64 (minipc) + arm64 (Oracle, failover magazynu).
   # Kazda architektura budowana natywnie na wlasnym runnerze (bez QEMU), push po digescie,
   # potem build_image sklada jeden manifest z tagami.
   build_arch:
     name: Build ${{ matrix.arch }}
-    needs: [test, e2e]
+    needs: test
     strategy:
       fail-fast: true
       matrix:
