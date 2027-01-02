@@ -7,7 +7,6 @@ from flask import Blueprint, current_app, flash, jsonify, redirect, request, url
 from ..auth import login_required
 from ..db import get_session
 from ..services.order_allegro_sync import sync_orders_from_allegro_api
-from ..services.order_status import add_order_status
 from ..services.order_sync import sync_order_from_data
 
 bp = Blueprint("order_sync_admin", __name__)
@@ -109,7 +108,6 @@ def sync_allegro_orders():
             result = sync_orders_from_allegro_api(
                 db,
                 sync_order_from_data=sync_order_from_data,
-                add_order_status=add_order_status,
                 logger=current_app.logger,
             )
         current_app.logger.info(result.message)

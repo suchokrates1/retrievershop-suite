@@ -13,6 +13,7 @@ from .services.order_detail_view import build_order_detail_view_context
 from .services.order_label_download import prepare_order_label_download
 from .services.order_list import build_orders_list_context
 from .services.order_sync import sync_order_from_data
+from .services.order_cancel import mark_cancelled
 from .services.order_labels import reprint_order_labels
 from .services.manual_order_actions import apply_manual_tracking, finalize_manual_order_creation, is_manual_order
 from .services.order_return_actions import (
@@ -138,6 +139,11 @@ def update_order_status(order_id: str):
             flash("Nieprawidłowy status", "error")
             return redirect(url_for(".order_detail", order_id=order_id))
         
+        if new_status == "anulowano":
+            mark_cancelled(db, order, notes=notes or "Anulowano recznie", alert=False)
+            flash("Zamówienie anulowane", "success")
+            return redirect(url_for(".order_detail", order_id=order_id))
+
         # Create status log entry
         status_log = OrderStatusLog(
             order_id=order_id,

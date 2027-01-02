@@ -14,6 +14,7 @@ from sqlalchemy.exc import DBAPIError
 from ..db import db_connect, table_has_column
 from ..metrics import PRINT_QUEUE_OLDEST_AGE_SECONDS, PRINT_QUEUE_SIZE
 from ..parsing import parse_product_info
+from .agent_state import write_state
 
 
 @dataclass
@@ -247,36 +248,49 @@ class PrintAgentStorage:
                 return False
             raise
 
-    def claim_physical_print(self, order_id: str) -> bool:
-        """Jednorazowe prawo do wysłania etykiety. Drugi agent dostaje False."""
-        key = f"print-sent:{order_id}"
-        self.ensure_db()
-        try:
-            with db_connect() as conn:
-                row = conn.execute(
-                    text(
-                        "INSERT INTO agent_state(key, value) VALUES (:k, :v) "
-                        "ON CONFLICT(key) DO NOTHING RETURNING key"
-                    ),
-                    {"k": key, "v": self._now().isoformat()},
-                ).fetchone()
-            return row is not None
-        except (DBAPIError, Exception) as exc:
-            if self._handle_readonly_error("claim_physical_print", exc):
-                return False
-            raise
+    def claim_queued_print(self, order_id: str) -> bool:
+        """Zajmij etykiety zamowienia do druku. Drugi proces dostaje False."""
+        with db_connect() as conn:
+            claimed = conn.execute(
+                text(
+                    "UPDATE label_queue SET status = 'in_progress' "
+                    "WHERE order_id = :oid AND COALESCE(status, 'queued') = 'queued'"
+                ),
+                {"oid": order_id},
+            ).rowcount
+            if claimed:
+                write_state(conn, _print_started_key(order_id), self._now().isoformat())
+        return bool(claimed)
 
-    def release_physical_print(self, order_id: str) -> None:
-        """Oddaj claim, gdy druk się nie udał i wolno spróbować ponownie."""
-        key = f"print-sent:{order_id}"
-        self.ensure_db()
-        try:
-            with db_connect() as conn:
-                conn.execute(text("DELETE FROM agent_state WHERE key = :k"), {"k": key})
-        except (DBAPIError, Exception) as exc:
-            if self._handle_readonly_error("release_physical_print", exc):
+    def print_started_at(self, order_id: str) -> Optional[datetime]:
+        raw = self.load_state_value(_print_started_key(order_id))
+        return datetime.fromisoformat(raw) if raw else None
+
+    def return_to_queue(self, order_id: str, retry_count: int) -> None:
+        """Druk sie nie udal: etykiety wracaja do kolejki."""
+        with db_connect() as conn:
+            conn.execute(
+                text(
+                    "UPDATE label_queue SET status = 'queued', retry_count = :rc "
+                    "WHERE order_id = :oid"
+                ),
+                {"oid": order_id, "rc": retry_count},
+            )
+            write_state(conn, _print_started_key(order_id), None)
+
+    def remove_from_queue(self, order_id: str, label_data: Optional[str] = None) -> None:
+        """Usun z kolejki jedna etykiete albo wszystkie etykiety zamowienia."""
+        with db_connect() as conn:
+            if label_data is not None:
+                conn.execute(
+                    text(
+                        "DELETE FROM label_queue "
+                        "WHERE order_id = :oid AND label_data = :ldata"
+                    ),
+                    {"oid": order_id, "ldata": label_data},
+                )
                 return
-            raise
+            remove_order_labels(conn, order_id)
 
     def load_last_success_marker(self) -> SuccessMarker:
         return SuccessMarker(
@@ -379,38 +393,62 @@ class PrintAgentStorage:
         deduped = self.deduplicate_queue(items)
         if len(deduped) != len(items):
             self.logger.info(
-                "Removed %s duplicate queue entries from storage",
+                "Pominieto %s powtorzonych etykiet w kolejce",
                 len(items) - len(deduped),
             )
-            self.save_queue(deduped)
         return deduped
 
-    def save_queue(self, items: Iterable[Dict[str, Any]]) -> None:
-        items_list = self.update_queue_metrics(items)
+    def enqueue_order(
+        self,
+        order_id: str,
+        last_order_data: Dict[str, Any],
+        labels: Iterable[tuple[str, str]],
+    ) -> None:
+        """Zapisz etykiety i oznacz zamowienie jako wydrukowane w jednej transakcji.
 
-        try:
-            with db_connect() as conn:
-                conn.execute(text("DELETE FROM label_queue"))
-                for item in items_list:
-                    conn.execute(
-                        text(
-                            "INSERT INTO label_queue(order_id, label_data, ext, last_order_data, queued_at, status, retry_count)"
-                            " VALUES (:oid, :ldata, :ext, :odata, :qat, :st, :rc)"
-                        ),
-                        {
-                            "oid": item.get("order_id"),
-                            "ldata": item.get("label_data"),
-                            "ext": item.get("ext"),
-                            "odata": json.dumps(item.get("last_order_data", {}), default=str),
-                            "qat": item.get("queued_at"),
-                            "st": item.get("status", "queued"),
-                            "rc": item.get("retry_count", 0),
-                        },
-                    )
-        except (DBAPIError, Exception) as exc:
-            if self._handle_readonly_error("save_queue", exc):
-                return
-            raise
+        Albo jest jedno i drugie, albo nic. Samo oznaczenie bez etykiety znaczy,
+        ze zamowienie nigdy sie nie wydrukuje i nikt sie o tym nie dowie.
+        """
+        from ..db import get_session
+        from .order_status import add_order_status
+
+        self.ensure_db()
+        data_json = json.dumps(last_order_data, default=str)
+        queued_at = self._now().isoformat()
+        with get_session() as db:
+            for label_data, extension in labels:
+                db.execute(
+                    text(
+                        "INSERT INTO label_queue(order_id, label_data, ext, last_order_data,"
+                        " queued_at, status, retry_count)"
+                        " VALUES (:oid, :ldata, :ext, :odata, :qat, 'queued', 0)"
+                    ),
+                    {
+                        "oid": order_id,
+                        "ldata": label_data,
+                        "ext": extension,
+                        "odata": data_json,
+                        "qat": queued_at,
+                    },
+                )
+            self.upsert_printed_order_record(order_id, last_order_data, db_session=db)
+            add_order_status(
+                db,
+                order_id,
+                "wydrukowano",
+                courier_code=last_order_data.get("courier_code"),
+                tracking_number=last_order_data.get("delivery_package_nr"),
+            )
 
 
-__all__ = ["PrintAgentStorage", "SuccessMarker"]
+def remove_order_labels(conn, order_id: str) -> None:
+    """Usun z kolejki etykiety zamowienia. Bierze polaczenie albo sesje."""
+    conn.execute(text("DELETE FROM label_queue WHERE order_id = :oid"), {"oid": order_id})
+    write_state(conn, _print_started_key(order_id), None)
+
+
+def _print_started_key(order_id: str) -> str:
+    return f"print-sent:{order_id}"
+
+
+__all__ = ["PrintAgentStorage", "SuccessMarker", "remove_order_labels"]

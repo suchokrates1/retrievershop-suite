@@ -22,6 +22,8 @@ _JOB_ID_RE = re.compile(r"request id is (\S+)", re.IGNORECASE)
 _DEFAULT_JOB_TIMEOUT_SECONDS = 120.0
 _DEFAULT_POLL_INTERVAL_SECONDS = 2.0
 _DEFAULT_MAX_ATTEMPTS = 2
+# Zawieszone polecenie (np. martwy serwer CUPS) blokowaloby caly agent.
+_COMMAND_TIMEOUT_SECONDS = 30
 
 
 class PrintCommandError(RuntimeError):
@@ -30,6 +32,10 @@ class PrintCommandError(RuntimeError):
 
 class PrintJobTimeoutError(PrintCommandError):
     """Job CUPS nie zakończył się w limicie czasu (zawieszona drukarka/backend)."""
+
+
+class PrintOutcomeUnknownError(PrintCommandError):
+    """Dane poszły do CUPS, ale nie wiadomo, czy się wydrukowały. Nie ponawiać."""
 
 
 def _env_float(name: str, default: float) -> float:
@@ -187,6 +193,7 @@ class CupsPrinter:
             timeout,
             self.printer_name,
         )
+        state = "unknown"
         while time.monotonic() < deadline:
             state = self._job_state(job_id)
             if state == "done":
@@ -206,6 +213,11 @@ class CupsPrinter:
                 return
             time.sleep(poll)
 
+        if state == "unknown":
+            raise PrintOutcomeUnknownError(
+                f"CUPS nie podaje stanu joba {job_id} (printer={self.printer_name})"
+            )
+
         logger.error(
             "CUPS: job %s przekroczył timeout %.0fs - recovery + cancel",
             job_id,
@@ -217,15 +229,15 @@ class CupsPrinter:
             f"(printer={self.printer_name})"
         )
 
-    def _job_is_active(self, job_id: str) -> bool:
-        return self._job_state(job_id) != "done"
-
     def _job_state(self, job_id: str) -> str:
-        """done = zniknął z kolejki, sent = bajty wysłane, active = jeszcze leci."""
+        """done = zniknął z kolejki, sent = bajty wysłane, active = jeszcze leci,
+        unknown = CUPS nie odpowiedział."""
         result = self._run(
             self._with_host("lpstat", "-l", "-o", self.printer_name),
             check=False,
         )
+        if result.returncode != 0:
+            return "unknown"
         output = result.stdout.decode(errors="replace")
         block = self._job_block(output, job_id)
         if block is None:
@@ -302,11 +314,20 @@ class CupsPrinter:
         return match.group(1).rstrip(".")
 
     def _run(self, cmd: list[str], *, check: bool) -> subprocess.CompletedProcess[bytes]:
-        result = subprocess.run(  # nosec B603
-            cmd,
-            capture_output=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(  # nosec B603
+                cmd,
+                capture_output=True,
+                check=False,
+                timeout=_COMMAND_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            message = f"{cmd[0]}: brak odpowiedzi przez {_COMMAND_TIMEOUT_SECONDS}s"
+            logger.error("CUPS: %s", message)
+            if check:
+                # lp mogl juz przyjac etykiete
+                raise PrintOutcomeUnknownError(message) from exc
+            return subprocess.CompletedProcess(cmd, 124, b"", message.encode())
         if check and result.returncode != 0:
             message = result.stderr.decode(errors="replace").strip()
             logger.error(
@@ -338,4 +359,9 @@ class CupsPrinter:
             logger.debug("Nie udało się usunąć pliku tymczasowego %s: %s", file_path, exc)
 
 
-__all__ = ["CupsPrinter", "PrintCommandError", "PrintJobTimeoutError"]
+__all__ = [
+    "CupsPrinter",
+    "PrintCommandError",
+    "PrintJobTimeoutError",
+    "PrintOutcomeUnknownError",
+]

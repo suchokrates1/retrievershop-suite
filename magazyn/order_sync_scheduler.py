@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 _sync_thread: Optional[threading.Thread] = None
 _runtime = BackgroundThreadRuntime(name="OrderSyncScheduler", logger=logger)
 _stop_event = _runtime.stop_event
-_last_offer_sync_date: Optional[str] = None  # YYYY-MM-DD - data ostatniego syncu ofert
+LAST_OFFER_SYNC_KEY = "last_offer_sync_date"
 
 
 def _is_http_status(exc: Exception, status_code: int) -> bool:
@@ -244,8 +244,8 @@ def _cancel_stale_unpaid_orders():
     """
     from .db import get_session
     from .domain.order_status_query import latest_status_log_ids
-    from .models.orders import OrderStatusLog
-    from .services.order_status import add_order_status
+    from .models.orders import Order, OrderStatusLog
+    from .services.order_cancel import mark_cancelled
 
     STALE_DAYS = 14
     stats = {"checked": 0, "cancelled": 0, "errors": 0}
@@ -267,10 +267,9 @@ def _cancel_stale_unpaid_orders():
             stats["checked"] = len(stale)
             for log_entry in stale:
                 try:
-                    add_order_status(
+                    mark_cancelled(
                         db,
-                        log_entry.order_id,
-                        "anulowano",
+                        db.get(Order, log_entry.order_id),
                         notes=f"Auto-anulowanie: nieoplacone przez {STALE_DAYS} dni",
                         send_email=False,
                     )
@@ -296,9 +295,20 @@ def _cancel_stale_unpaid_orders():
     return stats
 
 
+def _get_last_offer_sync_date() -> Optional[str]:
+    from .db import get_session
+    from .services.agent_state import read_state
+
+    with get_session() as db:
+        return read_state(db, LAST_OFFER_SYNC_KEY)
+
+
 def _set_last_offer_sync_date(value: str) -> None:
-    global _last_offer_sync_date
-    _last_offer_sync_date = value
+    from .db import get_session
+    from .services.agent_state import write_state
+
+    with get_session() as db:
+        write_state(db, LAST_OFFER_SYNC_KEY, value)
 
 
 def _order_sync_cycle() -> OrderSyncCycle:
@@ -310,7 +320,7 @@ def _order_sync_cycle() -> OrderSyncCycle:
             sync_allegro_fulfillment=_sync_allegro_fulfillment,
             process_pending_invoices=_process_pending_invoices,
             cancel_stale_unpaid_orders=_cancel_stale_unpaid_orders,
-            get_last_offer_sync_date=lambda: _last_offer_sync_date,
+            get_last_offer_sync_date=_get_last_offer_sync_date,
             set_last_offer_sync_date=_set_last_offer_sync_date,
         ),
     )

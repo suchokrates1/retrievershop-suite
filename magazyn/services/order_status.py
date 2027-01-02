@@ -14,6 +14,10 @@ from ..status_config import STATUS_EMAIL_MAP, STATUS_HIERARCHY
 
 logger = logging.getLogger(__name__)
 
+# Statusy koncowe i to, co wolno po nich ustawic bez ``allow_backwards``.
+# Paczka anulowanego zamowienia moze jeszcze wrocic jako zwrot.
+TERMINAL_STATUSES = {"anulowano": {"zwrot"}, "zwrot": set()}
+
 
 def dispatch_status_email(db, order_id: str, status: str) -> None:
     """Wyślij email do klienta przy zmianie statusu zamówienia."""
@@ -142,6 +146,19 @@ def add_order_status(
         return None
 
     if not allow_backwards and last_status:
+        if (
+            last_status.status in TERMINAL_STATUSES
+            and status != last_status.status
+            and status not in TERMINAL_STATUSES[last_status.status]
+        ):
+            logger.warning(
+                "Zamowienie %s jest w statusie koncowym %s - pomijam %s",
+                order_id,
+                last_status.status,
+                status,
+            )
+            return None
+
         last_priority = STATUS_HIERARCHY.get(last_status.status, -1)
         new_priority = STATUS_HIERARCHY.get(status, -1)
 

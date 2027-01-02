@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from .db import get_session
+from .services.agent_state import read_state, write_state
 from .services.allegro_ads_panel.sync import sync_ads_panel_statistics
 from .services.runtime import BackgroundThreadRuntime
 
@@ -19,16 +21,25 @@ SYNC_HOUR = 8
 _scheduler_thread: Optional[threading.Thread] = None
 _runtime = BackgroundThreadRuntime(name="AllegroAdsScheduler", logger=logger)
 _stop_event = _runtime.stop_event
-_last_run_date: Optional[str] = None
+LAST_RUN_KEY = "last_allegro_ads_sync"
+
+
+def _last_run_date() -> Optional[str]:
+    with get_session() as db:
+        return read_state(db, LAST_RUN_KEY)
+
+
+def _save_run_date(value: str) -> None:
+    with get_session() as db:
+        write_state(db, LAST_RUN_KEY, value)
 
 
 def _scheduler_worker(app) -> None:
-    global _last_run_date
     logger.info("Allegro Ads scheduler started - daily at %s:00 (%s)", SYNC_HOUR, WARSAW)
     while not _stop_event.is_set():
         now = datetime.now(WARSAW)
         today = now.date().isoformat()
-        if now.hour == SYNC_HOUR and _last_run_date != today:
+        if now.hour >= SYNC_HOUR and _last_run_date() != today:
             try:
                 with app.app_context():
                     result = sync_ads_panel_statistics(snapshot_date=now.date())
@@ -47,7 +58,7 @@ def _scheduler_worker(app) -> None:
                         result.get("sold_items_synced"),
                         result.get("chart_points"),
                     )
-                    _last_run_date = today
+                    _save_run_date(today)
             except Exception as exc:
                 logger.error("Allegro Ads sync failed: %s", exc, exc_info=True)
             _stop_event.wait(3600)

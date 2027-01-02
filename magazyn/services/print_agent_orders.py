@@ -6,10 +6,11 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import desc
+from sqlalchemy import or_
 
 from ..db import get_session
-from ..domain.order_platform import is_allegro_order, is_manual_order, is_woo_order
+from ..domain.order_platform import is_allegro_order, is_woo_order
+from ..domain.order_status_query import latest_status_log_ids
 from ..models.orders import Order, OrderStatusLog
 from .print_agent_status import print_attempt_allowed
 
@@ -23,41 +24,39 @@ def collect_printable_orders(
     now: Callable[[], datetime] = datetime.now,
     log: Optional[logging.Logger] = None,
 ) -> List[Dict[str, Any]]:
-    """Pobierz zamowienia w statusie pobrano lub blad_druku do kolejki agenta."""
+    """Pobierz zamowienia w statusie pobrano lub blad_druku do kolejki agenta.
+
+    Liczy sie swiezosc statusu, nie data zakupu: zamowienie oplacone po tygodniu
+    dostaje ``pobrano`` dopiero wtedy. Dawno porzuconych nie drukujemy.
+    """
     active_logger = log or logger
-    week_ago = int((now() - timedelta(days=days)).timestamp())
+    cutoff = now() - timedelta(days=days)
     orders: List[Dict[str, Any]] = []
 
     with get_session() as db:
-        recent_orders = db.query(Order).filter(Order.date_add >= week_ago).all()
-
-        for order in recent_orders:
-            if is_manual_order(order):
-                continue
-            # Woo i Allegro w kolejce; inne platformy reczne pomijamy
+        candidates = (
+            db.query(Order, OrderStatusLog)
+            .join(OrderStatusLog, OrderStatusLog.order_id == Order.order_id)
+            .filter(
+                OrderStatusLog.id.in_(latest_status_log_ids()),
+                OrderStatusLog.status.in_(["pobrano", "blad_druku"]),
+                or_(
+                    Order.date_add >= int(cutoff.timestamp()),
+                    OrderStatusLog.timestamp >= cutoff,
+                ),
+                # Jest numer paczki = etykieta juz istnieje, nie tworzyc kolejnej.
+                or_(Order.delivery_package_nr.is_(None), Order.delivery_package_nr == ""),
+            )
+            .order_by(Order.date_add, Order.order_id)
+            .all()
+        )
+        for order, latest in candidates:
             if not (is_allegro_order(order) or is_woo_order(order)):
                 continue
-
-            # Reczna etykieta / juz nadana paczka — nie tworzyc kolejnej.
-            if order.delivery_package_nr:
+            if latest.status == "blad_druku" and not print_attempt_allowed(
+                db, latest, now=now(), max_attempts=max_print_error_retries
+            ):
                 continue
-
-            latest = (
-                db.query(OrderStatusLog)
-                .filter(OrderStatusLog.order_id == order.order_id)
-                .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
-                .first()
-            )
-            current_status = latest.status if latest else "pobrano"
-
-            if current_status == "blad_druku":
-                if not print_attempt_allowed(
-                    db, latest, now=now(), max_attempts=max_print_error_retries
-                ):
-                    continue
-            elif current_status != "pobrano":
-                continue
-
             orders.append(_build_order_payload(order))
 
     active_logger.debug("Znaleziono %d zamowien do druku", len(orders))

@@ -24,6 +24,8 @@
                 <span class="badge badge-warning ml-2">Zakończony z błędami</span>
             {% elif report.status == 'running' %}
                 <span class="badge badge-primary ml-2">W toku ({{ report.items_checked }}/{{ report.items_total }})</span>
+            {% elif report.status == 'interrupted' %}
+                <span class="badge badge-neutral ml-2">Przerwany</span>
             {% endif %}
         </p>
     </div>

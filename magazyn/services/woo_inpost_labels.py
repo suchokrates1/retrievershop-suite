@@ -25,8 +25,10 @@ def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
     state_key = f"inpost_shipment:{order_id}"
     stored = agent._load_state_value(state_key)
     order_data = getattr(agent, "last_order_data", None) or {}
-    if order_data.get("order_id") != order_id:
-        order_data = {"order_id": order_id, **order_data}
+    has_order_data = str(order_data.get("order_id") or "") == str(order_id)
+    if not has_order_data:
+        # Dane poprzedniego zamowienia agenta to adres innego klienta.
+        order_data = {"order_id": order_id}
 
     shipment_id = stored
     if stored and stored.startswith(_CREATING_PREFIX):
@@ -38,6 +40,9 @@ def get_woo_inpost_packages(agent, order_id: str) -> List[Dict[str, Any]]:
         shipment_id = str(found["id"]) if found else None
         if shipment_id:
             agent._save_state_value(state_key, shipment_id)
+    if not shipment_id and not has_order_data:
+        agent.logger.warning("Woo %s: nie ma jeszcze przesylki InPost", order_id)
+        return []
     if shipment_id:
         agent.logger.info("Woo %s: dokanczam przesylke InPost %s", order_id, shipment_id)
     else:

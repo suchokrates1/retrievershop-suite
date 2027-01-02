@@ -16,7 +16,7 @@ from ..db import get_session
 from ..domain.order_platform import is_allegro_order
 from ..domain.order_status_query import latest_status_log_ids
 from ..models.orders import Order, OrderStatusLog
-from .order_status import add_order_status
+from .order_cancel import apply_external_status
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,9 @@ def sync_allegro_fulfillment(app=None, *, log: logging.Logger | None = None) -> 
 
     try:
         with get_session() as db:
-            orders = (
-                db.query(Order)
+            order_ids = [
+                row.order_id
+                for row in db.query(Order.order_id)
                 .join(OrderStatusLog, OrderStatusLog.order_id == Order.order_id)
                 .filter(
                     OrderStatusLog.id.in_(latest_status_log_ids()),
@@ -53,33 +54,27 @@ def sync_allegro_fulfillment(app=None, *, log: logging.Logger | None = None) -> 
                     Order.external_order_id != "",
                 )
                 .distinct()
-                .all()
-            )
+            ]
 
-            active_logger.info("Allegro fulfillment sync: %s zamowien do sprawdzenia", len(orders))
+        active_logger.info("Allegro fulfillment sync: %s zamowien do sprawdzenia", len(order_ids))
 
-            for order in orders:
-                try:
-                    result = _sync_order_fulfillment(db, order, active_logger)
-                    if result == "updated":
-                        stats["updated"] += 1
-                    elif result == "skipped":
-                        stats["skipped"] += 1
-                    stats["checked"] += 1
-                except Exception as exc:
-                    if is_http_status(exc, 404):
-                        active_logger.debug(
-                            "Allegro fulfillment: checkout-form %s nie istnieje juz w API, pomijam zamowienie %s",
-                            order.external_order_id,
-                            order.order_id,
-                        )
-                        stats["missing"] += 1
-                        continue
-
-                    active_logger.warning("Blad sprawdzania fulfillment dla %s: %s", order.order_id, exc)
-                    stats["errors"] += 1
-
-            db.commit()
+        for order_id in order_ids:
+            try:
+                # Osobna transakcja: blad jednego zamowienia nie cofa pozostalych.
+                with get_session() as db:
+                    result = _sync_order_fulfillment(db, db.get(Order, order_id), active_logger)
+                if result == "updated":
+                    stats["updated"] += 1
+                elif result == "skipped":
+                    stats["skipped"] += 1
+                stats["checked"] += 1
+            except Exception as exc:
+                if is_http_status(exc, 404):
+                    active_logger.debug("Zamowienia %s nie ma juz w Allegro, pomijam", order_id)
+                    stats["missing"] += 1
+                    continue
+                active_logger.warning("Blad sprawdzania fulfillment dla %s: %s", order_id, exc)
+                stats["errors"] += 1
     except Exception as exc:
         active_logger.error("Krytyczny blad sync fulfillment: %s", exc, exc_info=True)
         stats["errors"] += 1
@@ -130,7 +125,7 @@ def _sync_order_fulfillment(db, order: Order, log: logging.Logger) -> str:
         new_status,
         fulfillment_status,
     )
-    add_order_status(
+    apply_external_status(
         db,
         order.order_id,
         new_status,

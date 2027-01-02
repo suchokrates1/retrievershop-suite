@@ -6,6 +6,8 @@ import base64
 import tempfile
 from dataclasses import dataclass
 
+from .order_labels import fetch_order_labels
+
 
 @dataclass(frozen=True)
 class PreparedOrderLabel:
@@ -16,17 +18,7 @@ class PreparedOrderLabel:
 
 def prepare_order_label_download(order_id: str, label_agent) -> PreparedOrderLabel | None:
     """Pobierz pierwsza dostepna etykiete zamowienia i zapisz ja do pliku tymczasowego."""
-    packages = label_agent.get_order_packages(order_id)
-    for package in packages:
-        package_id = package.get("shipment_id") or package.get("package_id")
-        courier_code = package.get("courier_code") or package.get("carrier_id") or ""
-        if not package_id:
-            continue
-
-        label_data, extension = label_agent.get_label(courier_code, package_id)
-        if not label_data:
-            continue
-
+    for label_data, extension in fetch_order_labels(order_id, label_agent):
         label_bytes = base64.b64decode(label_data)
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=f".{extension}")
         temp_file.write(label_bytes)

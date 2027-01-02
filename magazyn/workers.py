@@ -91,6 +91,7 @@ class MessagingWorker(BaseWorker):
         super().__init__("messaging", 300, agent)  # 5 min
 
     def _run(self) -> None:
+        self.agent.refresh_config()
         token_valid = (
             hasattr(self.agent.settings, "ALLEGRO_ACCESS_TOKEN")
             and self.agent.settings.ALLEGRO_ACCESS_TOKEN

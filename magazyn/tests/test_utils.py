@@ -141,29 +141,6 @@ def test_load_printed_orders_sorted(tmp_path, monkeypatch):
     assert ids == ["2", "1"]
 
 
-def test_queue_roundtrip(tmp_path, monkeypatch):
-    bl = get_bl()
-    agent = bl.agent
-    db = tmp_path / "queue.db"
-    agent.config = agent.config.with_updates(db_file=str(db))
-    agent._configure_db_engine()
-    agent.ensure_db()
-    item = {
-        "order_id": "1",
-        "label_data": "xxx",
-        "ext": "pdf",
-        "last_order_data": {"a": 1},
-    }
-    agent.save_queue([item])
-    loaded = agent.load_queue()
-    assert len(loaded) == 1
-    assert loaded[0]["order_id"] == item["order_id"]
-    assert loaded[0]["label_data"] == item["label_data"]
-    assert loaded[0]["ext"] == item["ext"]
-    assert loaded[0]["last_order_data"] == item["last_order_data"]
-    assert loaded[0]["status"] == "queued"
-
-
 def test_validate_env_missing_page_access_token(monkeypatch):
     bl = get_bl()
     agent = bl.agent
@@ -195,45 +172,6 @@ def test_load_queue_handles_corrupted_json(tmp_path, monkeypatch):
     assert items[0]["status"] == "queued"
 
 
-def test_save_queue_deduplicates(tmp_path):
-    bl = get_bl()
-    agent = bl.agent
-    db = tmp_path / "queue_dupes.db"
-    agent.config = agent.config.with_updates(db_file=str(db))
-    agent._configure_db_engine()
-    agent.ensure_db()
-
-    queue = [
-        {
-            "order_id": "1",
-            "label_data": "aaa",
-            "ext": "pdf",
-            "last_order_data": {},
-            "queued_at": "2023-01-01T00:00:00",
-            "status": "queued",
-        },
-        {
-            "order_id": "1",
-            "label_data": "aaa",
-            "ext": "pdf",
-            "last_order_data": {},
-            "queued_at": "2023-01-01T00:00:01",
-            "status": "queued",
-        },
-        {
-            "order_id": "2",
-            "label_data": "bbb",
-            "ext": "pdf",
-            "last_order_data": {},
-            "queued_at": "2023-01-01T00:00:02",
-            "status": "queued",
-        },
-    ]
-
-    agent.save_queue(queue)
-    loaded = agent.load_queue()
-
-    assert [item["order_id"] for item in loaded] == ["1", "2"]
 def test_ensure_db_migrates_wrong_name(tmp_path, monkeypatch):
     bl = get_bl()
     agent = bl.agent

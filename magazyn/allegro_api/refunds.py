@@ -421,6 +421,7 @@ def initiate_refund(
     line_items: Optional[List[Dict[str, Any]]] = None,
     delivery_cost_covered: bool = True,
     reason: Optional[str] = None,
+    command_id: Optional[str] = None,
 ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """
     Inicjuj zwrot pieniedzy przez POST /payments/refunds.
@@ -433,6 +434,7 @@ def initiate_refund(
                     Jesli None, pobiera z checkout-forms i zwraca wszystkie.
         delivery_cost_covered: Czy zwrocic koszt dostawy
         reason: Opcjonalny powod
+        command_id: UUID polecenia; to samo id nie zwraca pieniedzy drugi raz
 
     Returns:
         Tuple (sukces, komunikat, dane_odpowiedzi)
@@ -473,7 +475,7 @@ def initiate_refund(
             for item in cf_items
         ]
 
-    command_id = str(uuid.uuid4())
+    command_id = command_id or str(uuid.uuid4())
     payload = {
         "payment": {"id": payment_id},
         "order": {"id": order_external_id},

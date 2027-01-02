@@ -12,48 +12,67 @@ from sqlalchemy import distinct, func
 logger = logging.getLogger(__name__)
 
 DEFAULT_BATCH_SIZE = 5
+ACTIVE_REPORT_STATUSES = ("pending", "running")
 
 
-def get_active_offers_count() -> int:
-    """Pobierz liczbę aktywnych ofert Allegro."""
-    try:
-        from ..db import get_session
-        from ..models.allegro import AllegroOffer
-
-        with get_session() as session:
-            return (
-                session.query(AllegroOffer)
-                .filter(AllegroOffer.publication_status == "ACTIVE")
-                .count()
-            )
-    except Exception as exc:
-        logger.error("Blad pobierania liczby ofert: %s", exc)
-        return 0
-
-
-def create_new_report() -> int:
-    """Utwórz nowy raport cenowy w bazie."""
-    from ..db import get_session
+def count_active_offers(session) -> int:
     from ..models.allegro import AllegroOffer
+
+    return (
+        session.query(AllegroOffer)
+        .filter(AllegroOffer.publication_status == "ACTIVE")
+        .count()
+    )
+
+
+def request_report() -> tuple[int, bool]:
+    """Zlec raport albo zwroc ten, ktory juz trwa: (id, czy nowy)."""
+    from ..db import get_session
+    from ..models.price_reports import PriceReport
+    from .agent_state import write_state
+
+    with get_session() as session:
+        # Zapis tego samego klucza ustawia dwa rownolegle zlecenia w kolejce.
+        write_state(session, "price_report_requested", datetime.now().isoformat())
+        active = (
+            session.query(PriceReport)
+            .filter(PriceReport.status.in_(ACTIVE_REPORT_STATUSES))
+            .order_by(PriceReport.id.desc())
+            .first()
+        )
+        if active is not None:
+            return active.id, False
+        report = PriceReport(
+            status="pending", items_total=count_active_offers(session), items_checked=0
+        )
+        session.add(report)
+        session.flush()
+        logger.info("Zlecono raport #%s dla %s ofert", report.id, report.items_total)
+        return report.id, True
+
+
+def next_report_to_run() -> tuple[int, int] | None:
+    """Najnowszy niedokonczony raport: (id, ile ofert juz sprawdzono).
+
+    Starsze niedokonczone to porzucone wpisy, oznacz je jako przerwane.
+    """
+    from ..db import get_session
     from ..models.price_reports import PriceReport
 
     with get_session() as session:
-        total_offers = (
-            session.query(AllegroOffer)
-            .filter(AllegroOffer.publication_status == "ACTIVE")
-            .count()
+        active = (
+            session.query(PriceReport)
+            .filter(PriceReport.status.in_(ACTIVE_REPORT_STATUSES))
+            .order_by(PriceReport.id.desc())
+            .all()
         )
-
-        report = PriceReport(
-            status="pending",
-            items_total=total_offers,
-            items_checked=0,
-        )
-        session.add(report)
-        session.commit()
-
-        logger.info("Utworzono raport #%s dla %s ofert", report.id, total_offers)
-        return report.id
+        for abandoned in active[1:]:
+            abandoned.status = "interrupted"
+        if not active:
+            return None
+        active[0].status = "running"
+        active[0].items_total = count_active_offers(session)
+        return active[0].id, count_checked_offers(session, active[0].id)
 
 
 def count_checked_offers(session, report_id: int) -> int:
@@ -454,9 +473,11 @@ def finalize_report(report_id: int) -> None:
 
 __all__ = [
     "count_checked_offers",
-    "create_new_report",
+    "ACTIVE_REPORT_STATUSES",
+    "count_active_offers",
     "finalize_report",
-    "get_active_offers_count",
+    "next_report_to_run",
+    "request_report",
     "get_or_create_report_item",
     "get_unchecked_offers",
     "mark_sibling_offers",

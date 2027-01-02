@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional
 
+
+# Trwale miedzy restartami, inaczej kazdy restart wysyla raport jeszcze raz.
+WEEKLY_REPORT_KEY = "last_weekly_report"
+MONTHLY_REPORT_KEY = "last_monthly_report"
 
 MONTH_NAMES = [
     "Styczen",
@@ -33,20 +37,16 @@ class PrintAgentReportService:
         config_provider: Callable[[], Any],
         send_report: Callable[[str, list[str]], None],
         summary_provider: Callable[..., Optional[Dict[str, Any]]],
-        get_last_weekly_report: Callable[[], Optional[datetime]],
-        set_last_weekly_report: Callable[[datetime], None],
-        get_last_monthly_report_month: Callable[[], Optional[Tuple[int, int]]],
-        set_last_monthly_report_month: Callable[[Tuple[int, int]], None],
+        load_state: Callable[[str], Optional[str]],
+        save_state: Callable[[str, Optional[str]], None],
         now: Callable[[], datetime] = datetime.now,
     ):
         self.logger = logger
         self.config_provider = config_provider
         self.send_report = send_report
         self.summary_provider = summary_provider
-        self.get_last_weekly_report = get_last_weekly_report
-        self.set_last_weekly_report = set_last_weekly_report
-        self.get_last_monthly_report_month = get_last_monthly_report_month
-        self.set_last_monthly_report_month = set_last_monthly_report_month
+        self.load_state = load_state
+        self.save_state = save_state
         self.now = now
 
     def send_periodic_reports(self) -> None:
@@ -104,9 +104,10 @@ class PrintAgentReportService:
             return None
 
     def _send_weekly_report(self, config: Any, current_time: datetime) -> None:
-        last_weekly_report = self.get_last_weekly_report()
         if not config.enable_weekly_reports:
             return
+        saved = self.load_state(WEEKLY_REPORT_KEY)
+        last_weekly_report = datetime.fromisoformat(saved) if saved else None
         if last_weekly_report and current_time - last_weekly_report < timedelta(days=7):
             return
 
@@ -120,14 +121,14 @@ class PrintAgentReportService:
             f"{summary['real_profit']:.2f} zł zysku"
         )
         self.send_report("Raport tygodniowy", [message])
-        self.set_last_weekly_report(current_time)
+        self.save_state(WEEKLY_REPORT_KEY, current_time.isoformat())
 
     def _send_monthly_report(self, config: Any, current_time: datetime) -> None:
         if not config.enable_monthly_reports or current_time.day != 1:
             return
 
-        current_month = (current_time.year, current_time.month)
-        if self.get_last_monthly_report_month() == current_month:
+        current_month = current_time.strftime("%Y-%m")
+        if self.load_state(MONTHLY_REPORT_KEY) == current_month:
             return
 
         previous_month_end = current_time.replace(day=1) - timedelta(days=1)
@@ -152,7 +153,7 @@ class PrintAgentReportService:
             f"{summary['real_profit']:.2f} zł zysku{fixed_info}"
         )
         self.send_report("Raport miesieczny", [message])
-        self.set_last_monthly_report_month(current_month)
+        self.save_state(MONTHLY_REPORT_KEY, current_month)
 
 
 __all__ = ["MONTH_NAMES", "PrintAgentReportService"]

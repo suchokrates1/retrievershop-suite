@@ -7,9 +7,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..allegro_api import fetch_allegro_order_detail
 from ..allegro_api.fulfillment import get_shipment_tracking_numbers
+from ..allegro_api.shipment_management import get_create_command_status
 from ..domain.order_platform import is_woo_order
 from ..settings_store import settings_store
-from .print_agent_errors import ApiError, PrintError
+from .print_agent_errors import ApiError, PrintError, PrintOutcomeUnknown
 from .print_agent_labels import CollectedLabels, PrintLabelService
 from .print_agent_orders import collect_printable_orders
 from .print_agent_runtime_shipments import (
@@ -18,7 +19,7 @@ from .print_agent_runtime_shipments import (
 )
 from .print_agent_shipment_creation import PrintShipmentCreator
 from .print_agent_shipments import resolve_carrier_id
-from .printing import PrintCommandError
+from .printing import PrintCommandError, PrintOutcomeUnknownError
 from .woo_inpost_labels import get_woo_inpost_packages
 
 
@@ -83,7 +84,9 @@ def shipment_creator(
         get_shipment_details=get_shipment_details,
         add_shipment_tracking=add_shipment_tracking,
         update_fulfillment_status=update_fulfillment_status,
+        load_state_value=agent._load_state_value,
         save_state_value=agent._save_state_value,
+        get_create_command_status=get_create_command_status,
     )
 
 
@@ -169,6 +172,9 @@ def print_label(agent, base64_data: str, extension: str, order_id: str, *, label
         agent.printer.print_label_base64(base64_data, extension)
         agent.logger.info("Label printed (CUPS job completed) order_id=%s", order_id)
         labels_total.inc()
+    except PrintOutcomeUnknownError as exc:
+        errors_total.labels(stage="print").inc()
+        raise PrintOutcomeUnknown(str(exc)) from exc
     except PrintCommandError as exc:
         errors_total.labels(stage="print").inc()
         raise PrintError(str(exc)) from exc

@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 from ..domain.order_platform import is_allegro_order
 from .print_agent_delivery import resolve_delivery_service_id
 from .print_agent_errors import ApiError
+from .print_agent_shipment_creation import shipment_command_key
 from .shipment_waybills import extract_waybills_from_shipment_details
 
 _PENDING_PREFIX = "pending:"
@@ -73,7 +74,9 @@ def get_order_packages_from_shipment_management(
         return []
 
     try:
-        if list_order_shipments is not None and _allegro_already_has_waybill(
+        # Niedokonczone polecenie: numer listu w Allegro jest wtedy nasz, nie obcy.
+        resuming = bool(load_state_value(shipment_command_key(order_id)))
+        if not resuming and list_order_shipments is not None and _allegro_already_has_waybill(
             order_id,
             checkout_form_id,
             state_key,

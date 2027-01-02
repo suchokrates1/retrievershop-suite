@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Tuple, Type
+from typing import Any, Callable, Dict, List, Tuple
 
 from .print_agent_config import is_cod_order
 from .print_agent_errors import ApiError, IncompleteReceiverData, ShipmentRejected
@@ -43,17 +43,11 @@ class PrintOrderProcessor:
         retry: Callable[..., Any],
         get_order_packages: Callable[[str], List[Dict[str, Any]]],
         collect_order_labels: Callable[[str, List[Dict[str, Any]]], Any],
-        is_quiet_time: Callable[[], bool],
-        save_queue: Callable[[List[Dict[str, Any]]], None],
-        print_label: Callable[[str, str, str], None],
-        mark_as_printed: Callable[[str, Dict[str, Any]], None],
-        notify_messenger: Callable[[Dict[str, Any], bool], None],
+        enqueue_order: Callable[[str, Dict[str, Any], List[Tuple[str, str]]], None],
         should_send_error_notification: Callable[[str], bool],
         send_label_error_notification: Callable[..., None],
         increment_error_notification: Callable[[str], None],
-        wait: Callable[[float], Any],
         errors_total: Any,
-        print_error_type: Type[Exception],
         now: Callable[[], datetime],
     ):
         self.logger = logger
@@ -61,17 +55,11 @@ class PrintOrderProcessor:
         self.retry = retry
         self.get_order_packages = get_order_packages
         self.collect_order_labels = collect_order_labels
-        self.is_quiet_time = is_quiet_time
-        self.save_queue = save_queue
-        self.print_label = print_label
-        self.mark_as_printed = mark_as_printed
-        self.notify_messenger = notify_messenger
+        self.enqueue_order = enqueue_order
         self.should_send_error_notification = should_send_error_notification
         self.send_label_error_notification = send_label_error_notification
         self.increment_error_notification = increment_error_notification
-        self.wait = wait
         self.errors_total = errors_total
-        self.print_error_type = print_error_type
         self.now = now
 
     def process(
@@ -111,7 +99,10 @@ class PrintOrderProcessor:
         )
 
         if collected_labels.labels:
-            self._enqueue_labels(order_id, last_order_data, collected_labels.labels, queue, printed)
+            # Zamowienie jest oznaczone od razu, zeby nastepna iteracja nie tworzyla
+            # drugiej przesylki. Drukuje i powiadamia tylko procesor kolejki.
+            self.enqueue_order(order_id, last_order_data, collected_labels.labels)
+            printed[order_id] = self.now()
         else:
             self._handle_missing_labels(order_id)
 
@@ -160,70 +151,6 @@ class PrintOrderProcessor:
             self.errors_total.labels(stage="loop").inc()
             self._notify_label_error(order_id)
             return None
-
-    def _enqueue_labels(
-        self,
-        order_id: str,
-        last_order_data: Dict[str, Any],
-        labels: List[Tuple[str, str]],
-        queue: List[Dict[str, Any]],
-        printed: Dict[str, Any],
-    ) -> None:
-        """Dopisz etykiety do kolejki. Druk i Messenger robi tylko procesor kolejki.
-
-        Oznaczenie ``printed`` jest od razu, żeby następna iteracja nie tworzyła
-        drugiej przesyłki. Stan magazynu schodzi dopiero przy spakowaniu/wysyłce.
-        """
-        for label_data, extension in labels:
-            queue.append(
-                self._queue_entry(order_id, label_data, extension, last_order_data, "queued")
-            )
-        self.mark_as_printed(order_id, last_order_data)
-        printed[order_id] = self.now()
-
-    def _print_labels_now(
-        self,
-        order_id: str,
-        last_order_data: Dict[str, Any],
-        labels: List[Tuple[str, str]],
-        queue: List[Dict[str, Any]],
-        printed: Dict[str, Any],
-    ) -> None:
-        entries = [
-            self._queue_entry(order_id, label_data, extension, last_order_data, "in_progress")
-            for label_data, extension in labels
-        ]
-        queue.extend(entries)
-        self.save_queue(queue)
-
-        print_success = True
-        try:
-            for entry in entries:
-                self.retry(
-                    self.print_label,
-                    entry["label_data"],
-                    entry.get("ext", "pdf"),
-                    entry["order_id"],
-                    stage="print",
-                    retry_exceptions=(self.print_error_type,),
-                )
-            self.mark_as_printed(order_id, last_order_data)
-            printed[order_id] = self.now()
-            for entry in entries:
-                if entry in queue:
-                    queue.remove(entry)
-        except Exception as exc:
-            self.logger.error("Blad drukowania zamowienia %s: %s", order_id, exc)
-            print_success = False
-            set_print_error_status(order_id, f"Blad drukowania: {exc}", self.logger)
-            for entry in entries:
-                entry["status"] = "queued"
-            self.save_queue(queue)
-            self.logger.info("Retry za 60s dla %s", order_id)
-            self.wait(60)
-
-        if print_success:
-            self.notify_messenger(last_order_data, True)
 
     def _handle_incomplete_receiver(
         self,
@@ -290,23 +217,6 @@ class PrintOrderProcessor:
                 self.send_label_error_notification(order_id)
         else:
             self.increment_error_notification(order_id)
-
-    def _queue_entry(
-        self,
-        order_id: str,
-        label_data: str,
-        extension: str,
-        last_order_data: Dict[str, Any],
-        status: str,
-    ) -> Dict[str, Any]:
-        return {
-            "order_id": order_id,
-            "label_data": label_data,
-            "ext": extension,
-            "last_order_data": last_order_data,
-            "queued_at": self.now().isoformat(),
-            "status": status,
-        }
 
 
 __all__ = [

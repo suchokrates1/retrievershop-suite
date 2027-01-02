@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from sqlalchemy import or_
 
 from ..models.orders import Order
+from .order_cancel import apply_external_status
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,6 @@ def sync_orders_from_allegro_api(
     db,
     *,
     sync_order_from_data: Callable,
-    add_order_status: Callable,
     logger: logging.Logger | None = None,
 ) -> ManualAllegroSyncResult:
     from ..allegro_api.orders import (
@@ -74,7 +74,7 @@ def sync_orders_from_allegro_api(
                 if not existing.external_order_id:
                     existing.external_order_id = checkout_form_id
 
-                added = add_order_status(
+                added = apply_external_status(
                     db,
                     existing.order_id,
                     internal_status,
@@ -93,7 +93,7 @@ def sync_orders_from_allegro_api(
                 updated += 1
             else:
                 sync_order_from_data(db, order_data)
-                add_order_status(
+                apply_external_status(
                     db,
                     order_data["order_id"],
                     internal_status,

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 
 from dateutil import parser as dateparser
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
 
 from ..allegro_api.events import fetch_event_stats, fetch_order_events
 from ..allegro_api.orders import (
@@ -15,15 +16,21 @@ from ..allegro_api.orders import (
     parse_allegro_order_to_data,
 )
 from ..db import get_session
-from ..models.orders import OrderEvent
+from ..models.orders import Order, OrderEvent
+from ..notifications.alerts import send_critical_alert
 from ..settings_store import settings_store
-from .order_status import add_order_status
+from .agent_state import read_state, write_state
+from .order_cancel import apply_external_status
 from .order_sync import sync_order_from_data
 
 logger = logging.getLogger(__name__)
 
 IMPORT_EVENT_TYPES = {"BOUGHT", "FILLED_IN", "READY_FOR_PROCESSING"}
 CANCEL_EVENT_TYPES = {"BUYER_CANCELLED", "AUTO_CANCELLED"}
+
+# Przebieg jest co 10 minut, wiec alert po okolo godzinie nieudanych prob.
+MAX_EVENT_ATTEMPTS = 6
+FAILURES_KEY = "allegro_event_failures"
 
 
 def sync_from_allegro_events(app, *, log: logging.Logger | None = None) -> dict[str, int]:
@@ -53,9 +60,8 @@ def sync_from_allegro_events(app, *, log: logging.Logger | None = None) -> dict[
         active_logger.info("Allegro Events: pobrano %s nowych zdarzen", len(all_events))
 
         with app.app_context():
-            _process_events(all_events, stats, active_logger)
+            new_last_id = _process_events(all_events, stats, active_logger)
 
-        new_last_id = all_events[-1].get("id")
         if new_last_id:
             settings_store.update({"ALLEGRO_LAST_EVENT_ID": new_last_id})
             active_logger.info("Allegro Events: kursor zaktualizowany na %s", new_last_id)
@@ -120,117 +126,125 @@ def _fetch_events_since(
     return all_events
 
 
-def _process_events(all_events: list[dict], stats: dict[str, int], log: logging.Logger) -> None:
+def _process_events(
+    all_events: list[dict], stats: dict[str, int], log: logging.Logger
+) -> str | None:
+    """Przetworz zdarzenia, kazde w osobnej transakcji. Zwraca nowy kursor.
+
+    Kursor staje przed pierwszym nieudanym zdarzeniem, wiec zamowienie wroci przy
+    nastepnym przebiegu. Pozostale zdarzenia ida dalej i nie powtarzaja sie, bo
+    ich id sa zapisane w bazie.
+    """
     with get_session() as db:
-        seen_import_checkout_forms = set()
-
-        for event in all_events:
-            event_id = event.get("id", "")
-            event_type = event.get("type", "")
-            order_info = event.get("order", {})
-            checkout_form_id = order_info.get("checkoutForm", {}).get("id")
-            occurred_at = _parse_event_timestamp(event.get("occurredAt", ""))
-
-            if not checkout_form_id:
-                continue
-
-            order_id = f"allegro_{checkout_form_id}"
-
-            if event_type in IMPORT_EVENT_TYPES and checkout_form_id in seen_import_checkout_forms:
-                stats["orders_skipped"] += 1
-                _store_raw_event(db, order_id, event_id, event_type, occurred_at, event, stats, log)
-                continue
-
-            if event_type in IMPORT_EVENT_TYPES:
-                seen_import_checkout_forms.add(checkout_form_id)
-                if not _sync_import_event(db, checkout_form_id, event_type, stats, log):
-                    continue
-            elif event_type in CANCEL_EVENT_TYPES:
-                if not _sync_cancel_event(db, order_id, checkout_form_id, event_type, stats, log):
-                    continue
-            else:
-                stats["orders_skipped"] += 1
-                continue
-
-            _store_raw_event(db, order_id, event_id, event_type, occurred_at, event, stats, log)
-
-        db.commit()
-
-
-def _sync_import_event(db, checkout_form_id: str, event_type: str, stats: dict[str, int], log) -> bool:
-    try:
-        detail = fetch_allegro_order_detail(checkout_form_id)
-        order_data = parse_allegro_order_to_data(detail)
-        sync_order_from_data(db, order_data)
-        internal_status = get_allegro_internal_status(order_data)
-        add_order_status(
-            db,
-            order_data["order_id"],
-            internal_status,
-            notes=f"Allegro event: {event_type}",
+        stored = set(
+            db.scalars(
+                select(OrderEvent.allegro_event_id).where(
+                    OrderEvent.allegro_event_id.in_([event.get("id") for event in all_events])
+                )
+            )
         )
-        stats["orders_synced"] += 1
-        log.info("Allegro Events: zsynchronizowano zamowienie %s", checkout_form_id)
-        return True
-    except Exception as exc:
-        log.error("Allegro Events: blad syncu zamowienia %s: %s", checkout_form_id, exc)
-        stats["errors"] += 1
-        return False
+        attempts = json.loads(read_state(db, FAILURES_KEY) or "{}")
+
+    imported: set[str] = set()
+    failed: dict[str, tuple[int, str]] = {}  # checkout_form_id -> (pozycja, id zdarzenia)
+    for position, event in enumerate(all_events):
+        checkout_form_id = ((event.get("order") or {}).get("checkoutForm") or {}).get("id")
+        if not checkout_form_id or event.get("id") in stored:
+            continue
+        try:
+            _process_event(event, checkout_form_id, imported, stats, log)
+            if checkout_form_id in imported:
+                failed.pop(checkout_form_id, None)
+        except Exception as exc:
+            stats["errors"] += 1
+            log.error(
+                "Allegro Events: blad zdarzenia %s (%s) zamowienia %s: %s",
+                event.get("id"), event.get("type"), checkout_form_id, exc,
+            )
+            failed.setdefault(checkout_form_id, (position, str(event.get("id"))))
+
+    blocking: dict[str, int] = {}
+    stop_at = len(all_events)
+    for checkout_form_id, (position, event_id) in failed.items():
+        count = attempts.get(event_id, 0) + 1
+        if count >= MAX_EVENT_ATTEMPTS:
+            _alert_abandoned(checkout_form_id, event_id, count, log)
+            continue
+        blocking[event_id] = count
+        stop_at = min(stop_at, position)
+    if blocking or attempts:
+        with get_session() as db:
+            write_state(db, FAILURES_KEY, json.dumps(blocking) if blocking else None)
+
+    return all_events[stop_at - 1].get("id") if stop_at else None
 
 
-def _sync_cancel_event(
-    db,
-    order_id: str,
-    checkout_form_id: str,
-    event_type: str,
-    stats: dict[str, int],
-    log,
-) -> bool:
-    try:
-        add_order_status(
-            db,
-            order_id,
-            "anulowano",
-            notes=f"Allegro event: {event_type}",
-        )
-        stats["orders_cancelled"] += 1
-        log.info("Allegro Events: anulowano zamowienie %s (%s)", checkout_form_id, event_type)
-        return True
-    except Exception as exc:
-        log.warning("Allegro Events: blad anulowania %s: %s", checkout_form_id, exc)
-        stats["errors"] += 1
-        return False
-
-
-def _store_raw_event(
-    db,
-    order_id: str,
-    event_id: str,
-    event_type: str,
-    occurred_at: datetime,
+def _process_event(
     event: dict,
+    checkout_form_id: str,
+    imported: set[str],
     stats: dict[str, int],
     log: logging.Logger,
 ) -> None:
-    try:
-        nested = db.begin_nested()
-        event_record = OrderEvent(
-            order_id=order_id,
-            allegro_event_id=event_id,
-            event_type=event_type,
-            occurred_at=occurred_at,
-            payload_json=str(event),
+    event_type = event.get("type", "")
+    order_id = f"allegro_{checkout_form_id}"
+    if event_type not in IMPORT_EVENT_TYPES | CANCEL_EVENT_TYPES:
+        stats["orders_skipped"] += 1
+        return
+
+    with get_session() as db:
+        if event_type in CANCEL_EVENT_TYPES:
+            if db.get(Order, order_id) is None:
+                # Anulowane, zanim je pobralismy: nie ma czego anulowac ani zapisac.
+                log.info("Allegro Events: anulowano nieznane zamowienie %s", order_id)
+                stats["orders_skipped"] += 1
+                return
+            apply_external_status(
+                db, order_id, "anulowano", notes=f"Allegro event: {event_type}"
+            )
+        elif checkout_form_id not in imported:
+            _import_order(db, checkout_form_id, event_type)
+        db.add(
+            OrderEvent(
+                order_id=order_id,
+                allegro_event_id=event.get("id", ""),
+                event_type=event_type,
+                occurred_at=_parse_event_timestamp(event.get("occurredAt", "")),
+                payload_json=str(event),
+            )
         )
-        db.add(event_record)
         db.flush()
-        stats["events_stored"] += 1
-        log.debug("Allegro Events: zapisano raw event %s", event_id)
-    except IntegrityError:
-        nested.rollback()
-        log.debug("Allegro Events: event %s juz istnieje, pominieto", event_id)
-    except Exception as exc:
-        nested.rollback()
-        log.warning("Allegro Events: blad zapisu raw event %s: %s", event_id, exc)
+
+    stats["events_stored"] += 1
+    if event_type in CANCEL_EVENT_TYPES:
+        stats["orders_cancelled"] += 1
+        log.info("Allegro Events: anulowano zamowienie %s (%s)", checkout_form_id, event_type)
+    elif checkout_form_id in imported:
+        stats["orders_skipped"] += 1
+    else:
+        imported.add(checkout_form_id)
+        stats["orders_synced"] += 1
+        log.info("Allegro Events: zsynchronizowano zamowienie %s", checkout_form_id)
+
+
+def _import_order(db, checkout_form_id: str, event_type: str) -> None:
+    order_data = parse_allegro_order_to_data(fetch_allegro_order_detail(checkout_form_id))
+    sync_order_from_data(db, order_data)
+    apply_external_status(
+        db,
+        order_data["order_id"],
+        get_allegro_internal_status(order_data),
+        notes=f"Allegro event: {event_type}",
+    )
+
+
+def _alert_abandoned(checkout_form_id: str, event_id: str, count: int, log) -> None:
+    log.critical("Allegro Events: porzucam zdarzenie %s po %s probach", event_id, count)
+    send_critical_alert(
+        "Zamowienie Allegro nie zostalo pobrane",
+        f"Zamowienie {checkout_form_id} nie weszlo do magazynu po {count} probach. "
+        "Pobierz je recznie przyciskiem synchronizacji zamowien.",
+    )
 
 
 def _parse_event_timestamp(value: str) -> datetime:

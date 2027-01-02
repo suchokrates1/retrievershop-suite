@@ -200,8 +200,6 @@ class AllegroTokenRefresher:
             "Successfully refreshed Allegro access token automatically (expires in %s seconds)",
             expires_in if expires_in is not None else "unknown",
         )
-        from .services.print_agent_runtime import agent
-        agent.reload_config()
         return True
 
     def _send_token_alert(self, reason: str) -> None:
@@ -237,33 +235,47 @@ class AllegroTokenRefresher:
         self._notification_sent = False
 
     def _run(self) -> None:
-        backoff = self._error_backoff_initial
-        _none_logged = False
+        self._backoff = self._error_backoff_initial
+        self._none_logged = False
         while not self._stop_event.is_set():
-            seconds_until_refresh = self._seconds_until_refresh()
-            if seconds_until_refresh is None:
-                if not _none_logged:
-                    LOGGER.warning(
-                        "Brak tokenow Allegro lub daty wygasania - automatyczne odswiezanie niemozliwe"
-                    )
-                    _none_logged = True
-                self._track_failure("Brak tokenow lub daty wygasania")
-                wait_time = self._idle_interval
-            elif seconds_until_refresh <= 0:
-                _none_logged = False
-                if self._refresh_tokens():
-                    backoff = self._error_backoff_initial
-                    self._reset_failures()
-                    continue
-                self._track_failure("Nie udalo sie odswiezyc tokenu")
-                ALLEGRO_TOKEN_REFRESH_RETRIES_TOTAL.inc()
-                wait_time = backoff
-                backoff = min(backoff * 2, self._error_backoff_max)
-            else:
-                _none_logged = False
-                self._reset_failures()
-                wait_time = min(seconds_until_refresh, self._idle_interval)
-            self._stop_event.wait(max(wait_time, 0.01))
+            try:
+                wait_time = self._step()
+            except Exception:
+                # Bez tego jeden blad bazy zatrzymywal odswiezanie do restartu.
+                LOGGER.exception("Blad petli odswiezania tokenu Allegro")
+                self._track_failure("Blad odswiezania tokenu")
+                wait_time = self._next_backoff()
+            if wait_time is not None:
+                self._stop_event.wait(max(wait_time, 0.01))
+
+    def _step(self) -> Optional[float]:
+        """Jeden obieg petli. Zwraca czas czekania, ``None`` = od razu dalej."""
+        seconds_until_refresh = self._seconds_until_refresh()
+        if seconds_until_refresh is None:
+            if not self._none_logged:
+                LOGGER.warning(
+                    "Brak tokenow Allegro lub daty wygasania - automatyczne odswiezanie niemozliwe"
+                )
+                self._none_logged = True
+            self._track_failure("Brak tokenow lub daty wygasania")
+            return self._idle_interval
+
+        self._none_logged = False
+        if seconds_until_refresh > 0:
+            self._reset_failures()
+            return min(seconds_until_refresh, self._idle_interval)
+        if self._refresh_tokens():
+            self._backoff = self._error_backoff_initial
+            self._reset_failures()
+            return None
+        self._track_failure("Nie udalo sie odswiezyc tokenu")
+        ALLEGRO_TOKEN_REFRESH_RETRIES_TOTAL.inc()
+        return self._next_backoff()
+
+    def _next_backoff(self) -> float:
+        wait_time = self._backoff
+        self._backoff = min(wait_time * 2, self._error_backoff_max)
+        return wait_time
 
 
 token_refresher = AllegroTokenRefresher()

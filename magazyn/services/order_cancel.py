@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Optional
 
-from sqlalchemy import desc
+from sqlalchemy import desc, event
 
 from .. import allegro_api
 from ..db import get_session
+from ..domain.order_platform import is_woo_order
 from ..domain.product_codes import find_size_by_code
 from ..models.orders import Order, OrderStatusLog
 from ..models.products import ProductSize, Sale
+from ..notifications.alerts import send_critical_alert
 from ..settings_store import settings_store
 from .order_status import add_order_status
+from .print_agent_storage import remove_order_labels
 from .return_refunds import _is_cod_order
 from .return_stock import _restore_stock_for_return_item
 
 logger = logging.getLogger(__name__)
 
+LABELLED_STATUSES = frozenset({"wydrukowano", "spakowano"})
 CANCEL_ALLOWED_STATUSES = frozenset({
     "pobrano",
     "nieoplacone",
@@ -83,8 +89,87 @@ def _restore_stock_for_order(db, order: Order) -> list[str]:
     return restored
 
 
+def mark_cancelled(
+    db,
+    order: Order,
+    *,
+    notes: str,
+    send_email: bool = True,
+    alert: bool = True,
+) -> list[str]:
+    """Jedyna droga do statusu ``anulowano``: status, zwrot na stan, kolejka druku.
+
+    Zwraca opis pozycji przywroconych na stan. Wysylki juz nadanej nie przywracamy:
+    towar jest w drodze i wroci jako zwrot.
+    """
+    lock_order(db, order.order_id)
+    current = _current_order_status(db, order.order_id)
+    if current == "anulowano":
+        return []
+
+    restored = _restore_stock_for_order(db, order) if can_cancel_order(current) else []
+    remove_order_labels(db, order.order_id)
+    add_order_status(
+        db, order.order_id, "anulowano", allow_backwards=True, notes=notes, send_email=send_email
+    )
+    if alert and current in LABELLED_STATUSES:
+        _alert_after_commit(db, order, current)
+    return restored
+
+
+def lock_order(db, order_id: str) -> None:
+    """Zablokuj zamowienie do konca transakcji (na SQLite nic nie robi)."""
+    db.query(Order.order_id).filter(Order.order_id == order_id).with_for_update().first()
+
+
+def apply_external_status(db, order_id: str, status: str, *, notes: str):
+    """Status z Allegro lub sklepu. Anulowanie idzie wspolna droga."""
+    if status == "anulowano":
+        order = db.get(Order, order_id)
+        if order is None or _current_order_status(db, order_id) in ("anulowano", "zwrot"):
+            return None
+        mark_cancelled(db, order, notes=notes)
+        return True
+    return add_order_status(
+        db,
+        order_id,
+        status,
+        notes=notes,
+        allow_backwards=status == "pobrano" and _cancelled_as_unpaid(db, order_id),
+    )
+
+
+def _cancelled_as_unpaid(db, order_id: str) -> bool:
+    """Anulowane za brak wplaty. Spozniona wplata wraca je do realizacji."""
+    last_two = (
+        db.query(OrderStatusLog.status)
+        .filter(OrderStatusLog.order_id == order_id)
+        .order_by(desc(OrderStatusLog.timestamp), desc(OrderStatusLog.id))
+        .limit(2)
+        .all()
+    )
+    return [row.status for row in last_two] == ["anulowano", "nieoplacone"]
+
+
+def _alert_after_commit(db, order: Order, previous_status: str) -> None:
+    who = order.delivery_fullname or order.order_id
+    body = f"Zamowienie {order.order_id} anulowane, a etykieta juz jest ({previous_status})."
+    if order.wfirma_invoice_id and not order.wfirma_correction_id:
+        body += " Ma fakture bez korekty."
+
+    @event.listens_for(db, "after_commit", once=True)
+    def _send(_session) -> None:
+        try:
+            send_critical_alert(f"NIE WYSYLAJ: {who}", body)
+        except Exception:
+            logger.exception("Nie wyslano alertu o anulowaniu %s", order.order_id)
+
+
 def process_cancel_refund(order: Order, reason: str) -> tuple[bool, str]:
     """Zwrot pieniedzy przy anulowaniu (bez rekordu Return)."""
+    if is_woo_order(order):
+        return _refund_woo_order(order, reason)
+
     if not order.external_order_id:
         return False, "Brak external_order_id — nie mozna zainicjowac zwrotu Allegro"
 
@@ -105,8 +190,34 @@ def process_cancel_refund(order: Order, reason: str) -> tuple[bool, str]:
         line_items=None,
         delivery_cost_covered=True,
         reason=reason or "Anulowanie zamowienia",
+        # Stale id: drugie klikniecie nie zwraca pieniedzy drugi raz.
+        command_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"retrievershop:cancel:{order.order_id}")),
     )
     return success, message
+
+
+def _refund_woo_order(order: Order, reason: str) -> tuple[bool, str]:
+    from ..woocommerce_api.refunds import create_order_refund, list_order_refunds
+
+    if _is_cod_order(order):
+        return False, "Zamowienie pobraniowe: nie ma czego zwracac, zaznacz „Zwrócono pieniądze”"
+
+    paid = Decimal(str(order.payment_done or 0))
+    woo_id = order.external_order_id or order.order_id
+    try:
+        refunded = sum(
+            (abs(Decimal(str(row.get("amount") or 0))) for row in list_order_refunds(woo_id)),
+            Decimal("0"),
+        )
+    except Exception as exc:
+        return False, f"Nie sprawdzono zwrotow w sklepie: {exc}"
+    left = paid - refunded
+    if left <= 0:
+        return True, "pieniadze zwrocone wczesniej w sklepie"
+    result = create_order_refund(woo_id, amount=left, reason=reason or "Anulowanie zamowienia")
+    if not result.get("success"):
+        return False, result.get("error") or "Blad zwrotu w sklepie"
+    return True, f"{left} PLN przez sklep"
 
 
 def cancel_order(
@@ -119,6 +230,7 @@ def cancel_order(
     reason = (reason or "").strip() or "Anulowanie zamowienia"
 
     with get_session() as db:
+        lock_order(db, order_id)
         order = db.query(Order).filter(Order.order_id == order_id).first()
         if not order:
             return OrderCancelResult("Nie znaleziono zamowienia", "error", not_found=True)
@@ -139,21 +251,14 @@ def cancel_order(
             if not ok:
                 return OrderCancelResult(refund_message, "error")
 
-        restored = _restore_stock_for_order(db, order)
-
         notes = reason
         if money_already_refunded:
             notes = f"{reason} (pieniadze juz zwrocone)"
         elif refund_message:
             notes = f"{reason}; zwrot: {refund_message}"
 
-        add_order_status(
-            db,
-            order_id,
-            "anulowano",
-            allow_backwards=True,
-            notes=notes,
-        )
+        # Anuluje osoba przy karcie zamowienia, alert nie jest jej potrzebny.
+        restored = mark_cancelled(db, order, notes=notes, alert=False)
 
         platform = order.platform
         external_order_id = order.external_order_id
@@ -228,7 +333,10 @@ def cancel_order(
 __all__ = [
     "CANCEL_ALLOWED_STATUSES",
     "OrderCancelResult",
+    "apply_external_status",
     "can_cancel_order",
     "cancel_order",
+    "lock_order",
+    "mark_cancelled",
     "process_cancel_refund",
 ]

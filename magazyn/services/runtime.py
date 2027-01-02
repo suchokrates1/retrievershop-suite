@@ -23,10 +23,12 @@ class BackgroundThreadRuntime:
         name: str,
         logger: logging.Logger,
         join_timeout: float = 5,
+        restart_delay: float = 60,
     ):
         self.name = name
         self.logger = logger
         self.join_timeout = join_timeout
+        self.restart_delay = restart_delay
         self.stop_event = threading.Event()
         self.thread: Optional[threading.Thread] = None
 
@@ -46,14 +48,28 @@ class BackgroundThreadRuntime:
 
         self.stop_event.clear()
         self.thread = threading.Thread(
-            target=target,
-            args=args,
+            target=self._run_guarded,
+            args=(target, *args),
             daemon=True,
             name=self.name,
         )
         self.thread.start()
         self.logger.info(started_message)
         return True
+
+    def _run_guarded(self, target: Callable[..., Any], *args: Any) -> None:
+        """Wyjatek nie konczy watku: petla rusza od nowa po przerwie."""
+        while not self.stop_event.is_set():
+            try:
+                target(*args)
+                return
+            except Exception:
+                self.logger.exception(
+                    "Watek %s: nieobsluzony blad, wznawiam za %ss",
+                    self.name,
+                    self.restart_delay,
+                )
+                self.stop_event.wait(self.restart_delay)
 
     def stop(
         self,

@@ -23,19 +23,17 @@ def post_worker_init(worker):
     # Use lock file to ensure only ONE worker starts the scheduler
     lock_file = os.path.join(tempfile.gettempdir(), "magazyn_scheduler.lock")
     
+    fd = os.open(lock_file, os.O_CREAT | os.O_WRONLY, 0o600)
     try:
-        # Try to acquire exclusive lock (non-blocking)
-        fd = os.open(lock_file, os.O_CREAT | os.O_WRONLY, 0o600)
+        # Blokada zyje tak dlugo jak worker, wiec fd zostaje otwarty.
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        
-        # If we got here, we acquired the lock - this worker starts the scheduler
-        from magazyn.factory import _app_instance
-        from magazyn.services.app_runtime import start_gunicorn_worker_runtime
-
-        if _app_instance:
-            start_gunicorn_worker_runtime(_app_instance, worker.log, worker.pid)
-        
-    except (OSError, IOError):
-        # Lock already held by another worker - skip scheduler initialization
+    except OSError:
+        os.close(fd)
         worker.log.info(f"Worker {worker.pid} skipped scheduler (already running in another worker)")
+        return
 
+    from magazyn.factory import _app_instance
+    from magazyn.services.app_runtime import start_gunicorn_worker_runtime
+
+    if _app_instance:
+        start_gunicorn_worker_runtime(_app_instance, worker.log, worker.pid)

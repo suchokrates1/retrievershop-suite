@@ -4,7 +4,7 @@ import logging
 import threading
 
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar
 from zoneinfo import ZoneInfo
 
 from .config import load_config
@@ -61,6 +61,8 @@ class LabelAgent:
     def __init__(self, config: AgentConfig, settings_obj: Any):
         self.config = config
         self.settings = settings_obj
+        # Z tym porownujemy ustawienia z bazy, patrz refresh_config().
+        self._loaded_config = AgentConfig.from_settings(settings_obj)
         self.logger = logging.getLogger(__name__)
         self.last_order_data: Dict[str, Any] = {}
         self._thread_runtime = BackgroundThreadRuntime(
@@ -153,16 +155,25 @@ class LabelAgent:
         return False
 
     def reload_config(self) -> None:
-        """Reload configuration from ``.env`` and update the agent state."""
+        """Wczytaj ustawienia z bazy i przebuduj to, co od nich zalezy."""
+        previous_db_file = self._loaded_config.db_file
         self.settings = load_config()
-        self.config = AgentConfig.from_settings(self.settings)
+        self.config = self._loaded_config = AgentConfig.from_settings(self.settings)
         self.printer = CupsPrinter.from_env(
             printer_name=self.config.printer_name,
             cups_server=self.config.cups_server,
             cups_port=self.config.cups_port,
         )
         self._configure_logging()
-        self._configure_db_engine()
+        if self.config.db_file != previous_db_file:
+            self._configure_db_engine()
+
+    def refresh_config(self) -> None:
+        """Przejmij ustawienia zapisane w innym workerze (agent dziala tylko w jednym)."""
+        self.settings = load_config()
+        if AgentConfig.from_settings(self.settings) != self._loaded_config:
+            self.logger.info("Ustawienia agenta zmienione - wczytuje od nowa")
+            self.reload_config()
 
     # ------------------------------------------------------------------
     # Validation and persistence helpers
@@ -178,16 +189,6 @@ class LabelAgent:
 
     def _cleanup_orphaned_lock(self) -> None:
         self._heartbeat_lock.cleanup_orphaned_lock()
-
-    def _restore_in_progress(self, queue: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        restored = False
-        for item in queue:
-            if item.get("status") == "in_progress":
-                item["status"] = "queued"
-                restored = True
-        if restored:
-            self.save_queue(queue)
-        return queue
 
     def _retry(
         self,
@@ -239,14 +240,8 @@ class LabelAgent:
     ) -> None:
         self.storage.mark_as_printed(order_id, last_order_data)
 
-    def claim_physical_print(self, order_id: str) -> bool:
-        return self.storage.claim_physical_print(str(order_id))
-
     def claim_state_value(self, key: str, value: str) -> bool:
         return self.storage.claim_state_value(key, value)
-
-    def release_physical_print(self, order_id: str) -> None:
-        self.storage.release_physical_print(str(order_id))
 
     def _load_state_value(self, key: str) -> Optional[str]:
         return self.storage.load_state_value(key)
@@ -265,17 +260,8 @@ class LabelAgent:
     def clean_old_printed_orders(self) -> None:
         self.storage.clean_old_printed_orders(self.config.printed_expiry_days)
 
-    def _deduplicate_queue(self, queue: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        return self.storage.deduplicate_queue(queue)
-
-    def _update_queue_metrics(self, queue: Iterable[Dict[str, Any]]) -> None:
-        return self.storage.update_queue_metrics(queue)
-
     def load_queue(self) -> List[Dict[str, Any]]:
         return self.storage.load_queue()
-
-    def save_queue(self, items: Iterable[Dict[str, Any]]) -> None:
-        self.storage.save_queue(items)
 
     # ------------------------------------------------------------------
     # External integrations
@@ -423,8 +409,8 @@ class LabelAgent:
     def _get_period_summary(self, days: int, end_date: datetime = None, include_fixed_costs: bool = False) -> dict:
         return loop_services.get_period_summary(self, days, end_date, include_fixed_costs)
 
-    def _process_queue(self, queue: List[Dict[str, Any]], printed: Dict[str, Any]) -> List[Dict[str, Any]]:
-        return loop_services.process_queue(self, queue, printed)
+    def _process_queue(self) -> None:
+        loop_services.process_queue(self)
 
     def _order_processor(self):
         return loop_services.order_processor(self)

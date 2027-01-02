@@ -54,13 +54,6 @@ def start_price_report_scheduler(app: Any) -> None:
     _start(app)
 
 
-def auto_resume_incomplete_price_reports(app: Any) -> None:
-    from ..price_report_scheduler import auto_resume_incomplete_reports
-
-    with app.app_context():
-        auto_resume_incomplete_reports()
-
-
 def start_token_refresher() -> None:
     from ..allegro_token_refresher import token_refresher
 
@@ -92,30 +85,24 @@ def start_print_agent_runtime(app_ctx: Any, agent: Any, config_error_type: type[
 
 
 def start_gunicorn_worker_runtime(app: Any, worker_log: Any, worker_pid: int) -> None:
-    start_order_sync_scheduler(app)
-    worker_log.info(f"Order sync scheduler started in worker {worker_pid}")
-
-    start_price_report_scheduler(app)
-    worker_log.info(f"Price report scheduler started in worker {worker_pid}")
-
-    start_promo_scheduler(app)
-    worker_log.info(f"Promo scheduler started in worker {worker_pid}")
-
-    start_billing_types_scheduler(app)
-    worker_log.info(f"Billing types scheduler started in worker {worker_pid}")
-
-    start_allegro_ads_scheduler(app)
-    worker_log.info(f"Allegro Ads scheduler started in worker {worker_pid}")
-
-    auto_resume_incomplete_price_reports(app)
-    worker_log.info(f"Auto-resume incomplete reports done in worker {worker_pid}")
-
-    start_token_refresher()
-    worker_log.info(f"Allegro token refresher started in worker {worker_pid}")
+    """Uruchom watki tla. Blad jednego nie blokuje pozostalych."""
+    starters = {
+        "Allegro token refresher": start_token_refresher,
+        "Order sync scheduler": lambda: start_order_sync_scheduler(app),
+        "Price report scheduler": lambda: start_price_report_scheduler(app),
+        "Promo scheduler": lambda: start_promo_scheduler(app),
+        "Billing types scheduler": lambda: start_billing_types_scheduler(app),
+        "Allegro Ads scheduler": lambda: start_allegro_ads_scheduler(app),
+    }
+    for name, start in starters.items():
+        try:
+            start()
+            worker_log.info(f"{name} started in worker {worker_pid}")
+        except Exception:
+            worker_log.exception(f"{name} failed to start in worker {worker_pid}")
 
 
 __all__ = [
-    "auto_resume_incomplete_price_reports",
     "register_shutdown_hooks",
     "start_billing_types_scheduler",
     "start_dev_token_refresher",

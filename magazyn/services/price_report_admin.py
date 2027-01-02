@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from ..db import get_session
-from ..models.price_reports import ExcludedSeller
+from ..models.price_reports import ExcludedSeller, PriceReport, PriceReportItem
 from ..settings_store import settings_store
+from .price_report_processing import (
+    ACTIVE_REPORT_STATUSES,
+    count_active_offers,
+    count_checked_offers,
+    request_report,
+)
 
 
 @dataclass(frozen=True)
@@ -71,33 +76,45 @@ def remove_excluded_seller(seller_id: int) -> AdminActionResult:
 
 
 def start_manual_report() -> AdminActionResult:
-    from ..price_report_scheduler import start_price_report_now
-
-    report_id = start_price_report_now()
-    return AdminActionResult(f"Rozpoczeto generowanie raportu #{report_id}", "success")
+    """Zlec raport. Wykonuje go scheduler, ktory dziala w jednym workerze."""
+    report_id, created = request_report()
+    if not created:
+        return AdminActionResult(f"Raport #{report_id} jest juz w toku", "warning")
+    return AdminActionResult(f"Zlecono raport #{report_id}, ruszy w ciagu minuty", "success")
 
 
 def resume_report(report_id: int) -> AdminActionResult:
-    from ..price_report_scheduler import resume_price_report
-
-    resumed_id = resume_price_report(report_id)
-    if resumed_id:
-        return AdminActionResult(f"Wznowiono raport #{resumed_id}", "success")
-    return AdminActionResult("Nie znaleziono raportu do wznowienia", "error")
+    with get_session() as session:
+        report = session.get(PriceReport, report_id)
+        if report is None:
+            return AdminActionResult("Nie znaleziono raportu do wznowienia", "error")
+        if report.status not in ACTIVE_REPORT_STATUSES:
+            report.status = "pending"
+    return AdminActionResult(f"Wznowiono raport #{report_id}", "success")
 
 
 def restart_report(report_id: int) -> AdminActionResult:
-    from ..price_report_scheduler import restart_price_report
-
-    result: dict[str, Any] = restart_price_report(report_id)
-    if result.get("success"):
-        return AdminActionResult(
-            f"Zrestartowano raport #{report_id}: "
-            f"{result.get('removed_errors', 0)} bledow usunieto, "
-            f"{result.get('remaining', 0)} do sprawdzenia",
-            "success",
+    """Sprawdz jeszcze raz oferty z bledami i te, ktorych raport nie objal."""
+    with get_session() as session:
+        report = session.get(PriceReport, report_id)
+        if report is None:
+            return AdminActionResult("Nie znaleziono raportu", "error")
+        removed = (
+            session.query(PriceReportItem)
+            .filter(PriceReportItem.report_id == report_id, PriceReportItem.error.isnot(None))
+            .delete(synchronize_session=False)
         )
-    return AdminActionResult(result.get("error", "Nieznany blad"), "error")
+        checked = count_checked_offers(session, report_id)
+        report.items_checked = checked
+        report.items_total = count_active_offers(session)
+        remaining = max(0, report.items_total - checked)
+        if report.status not in ACTIVE_REPORT_STATUSES:
+            report.status = "pending"
+    return AdminActionResult(
+        f"Zrestartowano raport #{report_id}: {removed} bledow usunieto, "
+        f"{remaining} do sprawdzenia",
+        "success",
+    )
 
 
 __all__ = [

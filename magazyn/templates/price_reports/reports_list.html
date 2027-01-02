@@ -66,6 +66,8 @@
                         <span class="badge badge-primary">W toku</span>
                     {% elif report.status == 'pending' %}
                         <span class="badge badge-warning">Oczekuje</span>
+                    {% elif report.status == 'interrupted' %}
+                        <span class="badge badge-neutral">Przerwany</span>
                     {% else %}
                         <span class="badge badge-error">{{ report.status }}</span>
                     {% endif %}

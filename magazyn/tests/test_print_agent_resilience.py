@@ -247,3 +247,23 @@ def test_blad_sieci_shipx_jest_zwyklym_bledem_api(shipx, monkeypatch):
     with pytest.raises(InpostShipxError) as error:
         InpostShipxClient().get_shipment("1")
     assert error.value.uncertain is False
+
+
+def test_o_druku_decyduje_swiezosc_statusu_nie_data_zakupu(app):
+    old = int((datetime.now() - timedelta(days=12)).timestamp())
+    with get_session() as db:
+        for order_id, status_age in (("allegro_oplacone_pozno", 0), ("allegro_porzucone", 12)):
+            db.add(Order(order_id=order_id, platform="allegro", date_add=old))
+            db.flush()
+            db.add(OrderStatusLog(
+                order_id=order_id,
+                status="pobrano",
+                timestamp=datetime.now() - timedelta(days=status_age),
+            ))
+    assert _printable(datetime.now()) == ["allegro_oplacone_pozno"]
+
+
+def test_ponowny_wydruk_nie_uzywa_adresu_innego_klienta(shipx):
+    agent = _woo_agent({})
+    assert get_woo_inpost_packages(agent, "woo_2") == []
+    assert shipx.shipments == {}

@@ -1,20 +1,27 @@
 import importlib
+
+import pytest
+
 import magazyn.services.print_agent_runtime as print_agent_runtime
 
 
-def test_agent_loop_stores_courier_code(monkeypatch):
+@pytest.fixture(autouse=True)
+def _orders(app):
+    from magazyn.db import get_session
+    from magazyn.models.orders import Order
+
+    with get_session() as db:
+        db.add_all([Order(order_id="allegro_1"), Order(order_id="allegro_2")])
+
+
+def test_agent_loop_stores_courier_code(app, monkeypatch):
     mod = importlib.reload(print_agent_runtime)
     agent = mod.agent
 
     monkeypatch.setattr(agent, "_send_periodic_reports", lambda: None)
     monkeypatch.setattr(agent, "clean_old_printed_orders", lambda: None)
-    monkeypatch.setattr(agent, "load_printed_orders", lambda: [])
-    monkeypatch.setattr(agent, "load_queue", lambda: [])
-    monkeypatch.setattr(agent, "save_queue", lambda q: None)
     monkeypatch.setattr(agent, "is_quiet_time", lambda: False)
     monkeypatch.setattr(agent, "consume_order_stock", lambda p, order_id=None: None)
-    monkeypatch.setattr(agent, "claim_physical_print", lambda order_id: True)
-    monkeypatch.setattr(agent, "release_physical_print", lambda order_id: None)
     monkeypatch.setattr(
         agent,
         "print_label",
@@ -22,14 +29,19 @@ def test_agent_loop_stores_courier_code(monkeypatch):
     )
 
     captured = {}
-    monkeypatch.setattr(agent, "mark_as_printed", lambda oid, data=None: captured.setdefault("marked", data))
+    enqueue = agent.storage.enqueue_order
+    monkeypatch.setattr(
+        agent.storage,
+        "enqueue_order",
+        lambda oid, data, labels: (captured.setdefault("marked", data), enqueue(oid, data, labels)),
+    )
     monkeypatch.setattr(
         agent,
         "send_messenger_message",
         lambda data, print_success=True: captured.setdefault("mess", data),
     )
 
-    monkeypatch.setattr(agent, "get_orders", lambda: [{"order_id": 1, "products": [{"name": "Prod", "quantity": 1}], "payment_done": 100.0}])
+    monkeypatch.setattr(agent, "get_orders", lambda: [{"order_id": "allegro_1", "products": [{"name": "Prod", "quantity": 1}], "payment_done": 100.0}])
     monkeypatch.setattr(agent, "get_order_packages", lambda oid: [{"shipment_id": "s1", "carrier_id": "DHL", "waybill": "WB123"}])
     monkeypatch.setattr(agent, "get_label", lambda code, pid: ("data", "pdf"))
 
@@ -52,23 +64,23 @@ def test_agent_loop_stores_courier_code(monkeypatch):
     assert captured["marked"].get("courier_code") == "DHL"
 
 
-def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(monkeypatch):
+def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(app, monkeypatch):
     mod = importlib.reload(print_agent_runtime)
     agent = mod.agent
 
     monkeypatch.setattr(agent, "_send_periodic_reports", lambda: None)
     monkeypatch.setattr(agent, "clean_old_printed_orders", lambda: None)
-    monkeypatch.setattr(agent, "load_printed_orders", lambda: [])
-    monkeypatch.setattr(agent, "load_queue", lambda: [])
-    monkeypatch.setattr(agent, "save_queue", lambda q: None)
     monkeypatch.setattr(agent, "is_quiet_time", lambda: False)
     monkeypatch.setattr(agent, "consume_order_stock", lambda p, order_id=None: None)
-    monkeypatch.setattr(agent, "claim_physical_print", lambda order_id: True)
-    monkeypatch.setattr(agent, "release_physical_print", lambda order_id: None)
     monkeypatch.setattr(agent, "print_label", lambda d, e, o: None)
 
     captured = {}
-    monkeypatch.setattr(agent, "mark_as_printed", lambda oid, data=None: captured.setdefault("marked", data))
+    enqueue = agent.storage.enqueue_order
+    monkeypatch.setattr(
+        agent.storage,
+        "enqueue_order",
+        lambda oid, data, labels: (captured.setdefault("marked", data), enqueue(oid, data, labels)),
+    )
     monkeypatch.setattr(agent, "send_messenger_message", lambda data, print_success=True: captured.setdefault("mess", data))
 
     monkeypatch.setattr(
@@ -76,7 +88,7 @@ def test_agent_loop_treats_pobranie_as_cod_with_zero_payment(monkeypatch):
         "get_orders",
         lambda: [
             {
-                "order_id": 2,
+                "order_id": "allegro_2",
                 "products": [{"name": "Prod", "quantity": 1}],
                 "payment_done": 0.0,
                 "payment_method_cod": "0",

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+from ..allegro_api.shipment_management import AllegroShipmentError
 from .allegro_error_text import human_reason_from_exception
 from .print_agent_errors import IncompleteReceiverData, ShipmentRejected
 from .print_agent_shipments import (
@@ -38,7 +40,9 @@ class PrintShipmentCreator:
         get_shipment_details: Callable[[str], Dict[str, Any]],
         add_shipment_tracking: Callable[..., Any],
         update_fulfillment_status: Callable[[str, str], Any],
+        load_state_value: Callable[[str], Optional[str]],
         save_state_value: Callable[[str, Optional[str]], None],
+        get_create_command_status: Callable[[str], Dict[str, Any]],
     ):
         self.logger = logger
         self.settings_store = settings_store
@@ -50,7 +54,9 @@ class PrintShipmentCreator:
         self.get_shipment_details = get_shipment_details
         self.add_shipment_tracking = add_shipment_tracking
         self.update_fulfillment_status = update_fulfillment_status
+        self.load_state_value = load_state_value
         self.save_state_value = save_state_value
+        self.get_create_command_status = get_create_command_status
 
     def create(
         self,
@@ -156,30 +162,24 @@ class PrintShipmentCreator:
         delivery_method_id: str,
         carrier_id: Optional[str],
     ) -> List[Dict[str, Any]]:
-        packages, reference_number = build_packages(order_data.get("products", []))
-        command_result = self.create_shipment(
-            delivery_method_id=delivery_method_id,
-            sender=build_sender(self.settings_store),
-            receiver=build_receiver(order_data),
-            packages=packages,
-            cash_on_delivery=build_cod_payload(order_data),
-            reference_number=reference_number,
-            additional_services=build_additional_services(carrier_id),
-        )
-        command_id = command_result.get("commandId")
-        if not command_id:
-            self.logger.error("Brak commandId w odpowiedzi create_shipment")
-            return []
-
-        creation_result = self.wait_for_shipment_creation(command_id)
-        shipment_id = creation_result.get("shipmentId")
+        command_key = shipment_command_key(order_id)
+        command_id = self.load_state_value(command_key)
+        shipment_id = None
+        if command_id:
+            command_id, shipment_id = self._check_previous_command(order_id, command_id)
         if not shipment_id:
-            self.logger.error("Brak shipmentId po utworzeniu (commandId=%s)", command_id)
-            return []
+            shipment_id = self._send_create_command(
+                order_id,
+                command_id or str(uuid.uuid4()),
+                order_data,
+                delivery_method_id,
+                carrier_id,
+            )
 
         # Zapis od razu, zanim pobierzemy etykietę. Drugi proces widzi id
         # i nie zakłada kolejnej przesyłki, nawet gdy dalszy krok padnie.
         self.save_state_value(f"sm_shipment:{order_id}", shipment_id)
+        self.save_state_value(command_key, None)
 
         waybill, waybills = self._load_waybills(shipment_id)
         self._sync_tracking_and_fulfillment(
@@ -205,6 +205,57 @@ class PrintShipmentCreator:
                 "courier_package_nr": waybill,
             }
         ]
+
+    def _check_previous_command(
+        self, order_id: str, command_id: str
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Los polecenia z przerwanej proby: (id do uzycia, id gotowej przesylki)."""
+        try:
+            result = self.get_create_command_status(command_id)
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+                return command_id, None  # nie dotarlo, mozna wyslac to samo
+            raise
+        status = result.get("status")
+        if status == "SUCCESS" and result.get("shipmentId"):
+            self.logger.info("Przesylka dla %s powstala w poprzedniej probie", order_id)
+            return command_id, result["shipmentId"]
+        if status == "ERROR":
+            return None, None
+        raise TimeoutError(f"Allegro nadal tworzy przesylke (commandId={command_id})")
+
+    def _send_create_command(
+        self,
+        order_id: str,
+        command_id: str,
+        order_data: Dict[str, Any],
+        delivery_method_id: str,
+        carrier_id: Optional[str],
+    ) -> str:
+        command_key = shipment_command_key(order_id)
+        packages, reference_number = build_packages(order_data.get("products", []))
+        # Przed wyslaniem: po zerwanym polaczeniu pytamy o to polecenie,
+        # zamiast zakladac i oplacac druga przesylke.
+        self.save_state_value(command_key, command_id)
+        try:
+            self.create_shipment(
+                delivery_method_id=delivery_method_id,
+                sender=build_sender(self.settings_store),
+                receiver=build_receiver(order_data),
+                packages=packages,
+                cash_on_delivery=build_cod_payload(order_data),
+                reference_number=reference_number,
+                additional_services=build_additional_services(carrier_id),
+                command_id=command_id,
+            )
+            shipment_id = self.wait_for_shipment_creation(command_id).get("shipmentId")
+        except Exception as exc:
+            if _is_final_rejection(exc):
+                self.save_state_value(command_key, None)
+            raise
+        if not shipment_id:
+            raise RuntimeError(f"Brak shipmentId po utworzeniu (commandId={command_id})")
+        return shipment_id
 
     def _load_waybills(self, shipment_id: str) -> tuple[str, list[str]]:
         try:
@@ -295,4 +346,16 @@ class PrintShipmentCreator:
             self.logger.error("  SM API response body: %s", response.text[:500])
 
 
-__all__ = ["PrintShipmentCreator"]
+def shipment_command_key(order_id: str) -> str:
+    return f"sm_command:{order_id}"
+
+
+def _is_final_rejection(exc: Exception) -> bool:
+    """Allegro odmowilo, wiec przesylka na pewno nie powstanie z tego polecenia."""
+    if isinstance(exc, AllegroShipmentError):
+        return True
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in (408, 409, 429)
+
+
+__all__ = ["PrintShipmentCreator", "shipment_command_key"]

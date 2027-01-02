@@ -2,6 +2,8 @@
 from unittest.mock import patch
 
 
+from magazyn.db import get_session
+from magazyn.models.orders import Order, OrderStatusLog
 from magazyn.order_sync_scheduler import _sync_from_allegro_events
 from magazyn.settings_store import settings_store
 
@@ -77,6 +79,7 @@ def test_sync_events_ready_for_processing(app):
     with app.app_context():
         settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-100"})
 
+        _add_order("allegro_cf-uuid-1")
         events = [_make_event("evt-101", "READY_FOR_PROCESSING", "cf-uuid-1")]
 
         with patch(
@@ -94,7 +97,7 @@ def test_sync_events_ready_for_processing(app):
             "magazyn.services.order_events_sync.get_allegro_internal_status",
             return_value="pobrano",
         ) as mock_status, patch(
-            "magazyn.services.order_events_sync.add_order_status",
+            "magazyn.services.order_events_sync.apply_external_status",
         ) as mock_add_status:
             stats = _sync_from_allegro_events(app)
 
@@ -113,6 +116,7 @@ def test_sync_events_bought_imports_unpaid_order(app):
     with app.app_context():
         settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-150"})
 
+        _add_order("allegro_cf-uuid-unpaid")
         events = [_make_event("evt-151", "BOUGHT", "cf-uuid-unpaid")]
 
         with patch(
@@ -130,7 +134,7 @@ def test_sync_events_bought_imports_unpaid_order(app):
             "magazyn.services.order_events_sync.get_allegro_internal_status",
             return_value="nieoplacone",
         ), patch(
-            "magazyn.services.order_events_sync.add_order_status",
+            "magazyn.services.order_events_sync.apply_external_status",
         ) as mock_add_status:
             stats = _sync_from_allegro_events(app)
 
@@ -139,27 +143,123 @@ def test_sync_events_bought_imports_unpaid_order(app):
         assert mock_add_status.call_args.args[2] == "nieoplacone"
 
 
+def _add_order(order_id, *statuses):
+    with get_session() as db:
+        db.add(Order(order_id=order_id, platform="allegro"))
+        db.flush()
+        for status in statuses:
+            db.add(OrderStatusLog(order_id=order_id, status=status))
+
+
+def _statuses(order_id):
+    with get_session() as db:
+        rows = db.query(OrderStatusLog).filter_by(order_id=order_id).order_by(OrderStatusLog.id)
+        return [row.status for row in rows]
+
+
+def _run(app, events, *, import_error=None):
+    """Prawdziwa baza, zaslepione tylko API Allegro i zapis nowego zamowienia."""
+    module = "magazyn.services.order_events_sync"
+
+    def fake_sync(db, data):
+        if import_error and data["order_id"] in import_error:
+            raise RuntimeError("blad importu")
+        if db.get(Order, data["order_id"]) is None:
+            db.add(Order(order_id=data["order_id"], platform="allegro"))
+            db.flush()
+
+    with patch(f"{module}.fetch_order_events", return_value={"events": events}), patch(
+        f"{module}.fetch_allegro_order_detail", side_effect=lambda form_id: {"id": form_id}
+    ), patch(
+        f"{module}.parse_allegro_order_to_data",
+        side_effect=lambda detail: {"order_id": f"allegro_{detail['id']}"},
+    ), patch(f"{module}.sync_order_from_data", side_effect=fake_sync), patch(
+        f"{module}.get_allegro_internal_status", return_value="pobrano"
+    ), patch(f"{module}.send_critical_alert") as alert:
+        return _sync_from_allegro_events(app), alert
+
+
 def test_sync_events_cancelled(app):
-    """Zdarzenie BUYER_CANCELLED anuluje zamowienie."""
     with app.app_context():
         settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-200"})
+        _add_order("allegro_cf-uuid-2", "pobrano")
 
-        events = [_make_event("evt-201", "BUYER_CANCELLED", "cf-uuid-2")]
-
-        with patch(
-            "magazyn.services.order_events_sync.fetch_order_events",
-            return_value={"events": events},
-        ), patch(
-            "magazyn.services.order_events_sync.add_order_status",
-        ) as mock_add_status:
-            stats = _sync_from_allegro_events(app)
+        stats, _ = _run(app, [_make_event("evt-201", "BUYER_CANCELLED", "cf-uuid-2")])
 
         assert stats["orders_cancelled"] == 1
-        mock_add_status.assert_called_once()
-        call_args = mock_add_status.call_args
-        assert call_args.args[1] == "allegro_cf-uuid-2"
-        assert call_args.args[2] == "anulowano"
+        assert _statuses("allegro_cf-uuid-2") == ["pobrano", "anulowano"]
         assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-201"
+
+
+def test_cancel_of_unknown_order_does_not_block_the_rest(app):
+    with app.app_context():
+        settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-210"})
+
+        stats, _ = _run(app, [
+            _make_event("evt-211", "BUYER_CANCELLED", "cf-nieznane"),
+            _make_event("evt-212", "READY_FOR_PROCESSING", "cf-dalej"),
+        ])
+
+        assert stats["errors"] == 0
+        assert _statuses("allegro_cf-dalej") == ["pobrano"]
+        assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-212"
+
+
+def test_failed_import_is_retried_and_does_not_block_others(app):
+    with app.app_context():
+        settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-220"})
+        events = [
+            _make_event("evt-221", "READY_FOR_PROCESSING", "cf-ok1"),
+            _make_event("evt-222", "READY_FOR_PROCESSING", "cf-zly"),
+            _make_event("evt-223", "READY_FOR_PROCESSING", "cf-ok2"),
+        ]
+
+        stats, alert = _run(app, events, import_error={"allegro_cf-zly"})
+
+        assert stats["errors"] == 1
+        assert _statuses("allegro_cf-ok2") == ["pobrano"]
+        assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-221"
+        alert.assert_not_called()
+
+        stats, _ = _run(app, events[1:])
+        assert stats["orders_synced"] == 1
+        assert _statuses("allegro_cf-zly") == ["pobrano"]
+        assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-223"
+
+
+def test_later_event_of_same_order_repairs_failed_one(app):
+    """Nieudany BOUGHT nie oznacza zamowienia jako pobranego."""
+    with app.app_context():
+        settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-230"})
+        events = [
+            _make_event("evt-231", "BOUGHT", "cf-drugi"),
+            _make_event("evt-232", "READY_FOR_PROCESSING", "cf-drugi"),
+        ]
+
+        class FailsOnce(set):
+            def __contains__(self, item):
+                return bool(self) and self.pop() == item
+
+        stats, _ = _run(app, events, import_error=FailsOnce({"allegro_cf-drugi"}))
+
+        assert stats["orders_synced"] == 1
+        assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-232"
+
+
+def test_event_is_abandoned_with_alert_after_max_attempts(app):
+    from magazyn.services.order_events_sync import MAX_EVENT_ATTEMPTS
+
+    with app.app_context():
+        settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-240"})
+        events = [_make_event("evt-241", "READY_FOR_PROCESSING", "cf-trup")]
+        for _ in range(MAX_EVENT_ATTEMPTS - 1):
+            _, alert = _run(app, events, import_error={"allegro_cf-trup"})
+            alert.assert_not_called()
+            assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-240"
+
+        _, alert = _run(app, events, import_error={"allegro_cf-trup"})
+        alert.assert_called_once()
+        assert settings_store.get("ALLEGRO_LAST_EVENT_ID") == "evt-241"
 
 
 def test_sync_events_dedup_same_checkout_form(app):
@@ -167,6 +267,7 @@ def test_sync_events_dedup_same_checkout_form(app):
     with app.app_context():
         settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-300"})
 
+        _add_order("allegro_cf-uuid-3")
         events = [
             _make_event("evt-301", "READY_FOR_PROCESSING", "cf-uuid-3"),
             _make_event("evt-302", "READY_FOR_PROCESSING", "cf-uuid-3"),
@@ -187,7 +288,7 @@ def test_sync_events_dedup_same_checkout_form(app):
             "magazyn.services.order_events_sync.get_allegro_internal_status",
             return_value="pobrano",
         ), patch(
-            "magazyn.services.order_events_sync.add_order_status",
+            "magazyn.services.order_events_sync.apply_external_status",
         ):
             stats = _sync_from_allegro_events(app)
 
@@ -201,6 +302,7 @@ def test_sync_events_dedup_import_types_for_same_checkout_form(app):
     with app.app_context():
         settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-350"})
 
+        _add_order("allegro_cf-uuid-35")
         events = [
             _make_event("evt-351", "BOUGHT", "cf-uuid-35"),
             _make_event("evt-352", "FILLED_IN", "cf-uuid-35"),
@@ -222,7 +324,7 @@ def test_sync_events_dedup_import_types_for_same_checkout_form(app):
             "magazyn.services.order_events_sync.get_allegro_internal_status",
             return_value="pobrano",
         ), patch(
-            "magazyn.services.order_events_sync.add_order_status",
+            "magazyn.services.order_events_sync.apply_external_status",
         ):
             stats = _sync_from_allegro_events(app)
 
@@ -236,6 +338,10 @@ def test_sync_events_mixed_types(app):
     with app.app_context():
         settings_store.update({"ALLEGRO_LAST_EVENT_ID": "evt-400"})
 
+        _add_order("allegro_cf-uuid-6", "pobrano")
+        _add_order("allegro_cf-uuid-4")
+        _add_order("allegro_cf-uuid-5")
+        _add_order("allegro_cf-uuid-7")
         events = [
             _make_event("evt-401", "READY_FOR_PROCESSING", "cf-uuid-4"),
             _make_event("evt-402", "BOUGHT", "cf-uuid-5"),
@@ -258,7 +364,7 @@ def test_sync_events_mixed_types(app):
             "magazyn.services.order_events_sync.get_allegro_internal_status",
             return_value="pobrano",
         ), patch(
-            "magazyn.services.order_events_sync.add_order_status",
+            "magazyn.services.order_events_sync.apply_external_status",
         ):
             stats = _sync_from_allegro_events(app)
 

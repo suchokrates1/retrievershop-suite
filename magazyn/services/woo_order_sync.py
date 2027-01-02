@@ -15,7 +15,8 @@ from ..models.orders import Order, OrderStatusLog
 from ..notifications.alerts import send_critical_alert
 from ..woocommerce_api import WooClient, WooClientError
 from ..woocommerce_api.orders import fetch_order, fetch_orders, parse_woo_order_to_data
-from .order_status import add_order_status
+from .order_cancel import can_cancel_order, mark_cancelled
+from .order_status import add_order_status, latest_statuses_map
 from .order_sync import sync_order_from_data
 from ..settings_store import settings_store
 
@@ -39,25 +40,12 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
     woo_status = order_data.pop("woo_status", None)
     order_id = order_data["order_id"]
 
-    # refunded: nie importuj jako nowe, ale reconcile istniejacy Return
-    if woo_status == "refunded":
-        from .return_woo import mark_woo_return_refunded_from_order
-
-        with get_session() as db:
-            existing = db.query(Order).filter(Order.order_id == order_id).first()
-        if existing:
-            result = mark_woo_return_refunded_from_order(order_id)
-            return {
-                "skipped": True,
-                "reason": "status=refunded",
-                "order_id": order_id,
-                "reconcile": result,
-            }
-        return {"skipped": True, "reason": "status=refunded", "order_id": order_id}
+    if woo_status in {"refunded", "cancelled", "failed"}:
+        return _close_existing_order(order_id, woo_status)
 
     # Tylko oplacone / do realizacji
     # on-hold = sklep czeka na platnosc (PayU ustawia go przed wpisaniem BLIK).
-    if woo_status in {"pending", "on-hold", "failed", "cancelled", "checkout-draft"}:
+    if woo_status in {"pending", "on-hold", "checkout-draft"}:
         return {"skipped": True, "reason": f"status={woo_status}", "order_id": order_id}
 
     # Takze gdy order.updated ma refunds[] — oznacz Return
@@ -127,6 +115,26 @@ def import_woo_order(order_payload: dict) -> dict[str, Any]:
     return {"skipped": False, "order_id": order_id, "is_new": is_new}
 
 
+def _close_existing_order(order_id: str, woo_status: str) -> dict[str, Any]:
+    """Sklep zamknal zamowienie: nie importuj go, a niewyslane anuluj w magazynie."""
+    result: dict[str, Any] = {
+        "skipped": True, "reason": f"status={woo_status}", "order_id": order_id,
+    }
+    with get_session() as db:
+        order = db.get(Order, order_id)
+        if order is None:
+            return result
+        status = latest_statuses_map(db, [order_id]).get(order_id, "pobrano")
+        if can_cancel_order(status):
+            mark_cancelled(db, order, notes=f"WooCommerce: {woo_status}")
+            result["cancelled"] = True
+    if woo_status == "refunded":
+        from .return_woo import mark_woo_return_refunded_from_order
+
+        result["reconcile"] = mark_woo_return_refunded_from_order(order_id)
+    return result
+
+
 def sync_woo_orders(*, days: int = 14) -> dict[str, int]:
     """Poll Woo API i zaimportuj zamowienia processing/completed z ostatnich N dni."""
     stats = {"fetched": 0, "imported": 0, "skipped": 0, "errors": 0}
@@ -141,6 +149,12 @@ def sync_woo_orders(*, days: int = 14) -> dict[str, int]:
         orders = fetch_orders(
             client,
             status="processing,completed",
+            after=after,
+            per_page=50,
+        )
+        orders += fetch_orders(
+            client,
+            status="cancelled,refunded,failed",
             after=after,
             per_page=50,
         )

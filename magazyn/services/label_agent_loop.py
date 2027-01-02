@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List
 
 from ..agent.allegro_sync import AllegroSyncService
 from ..metrics import PRINT_AGENT_ITERATION_SECONDS, PRINT_LABEL_ERRORS_TOTAL
-from .print_agent_errors import ApiError, PrintError
+from .print_agent_errors import ApiError
 from .print_agent_order_processor import PrintOrderProcessor
 from .print_agent_queue import PrintQueueProcessor
 from .print_agent_reports import PrintAgentReportService
@@ -19,14 +18,8 @@ def report_service(agent) -> PrintAgentReportService:
         config_provider=lambda: agent.config,
         send_report=agent.send_report,
         summary_provider=agent._get_period_summary,
-        get_last_weekly_report=lambda: getattr(agent, "_last_weekly_report", None),
-        set_last_weekly_report=lambda value: setattr(agent, "_last_weekly_report", value),
-        get_last_monthly_report_month=lambda: getattr(agent, "_last_monthly_report_month", None),
-        set_last_monthly_report_month=lambda value: setattr(
-            agent,
-            "_last_monthly_report_month",
-            value,
-        ),
+        load_state=agent._load_state_value,
+        save_state=agent._save_state_value,
     )
 
 
@@ -42,22 +35,21 @@ def get_period_summary(agent, days: int, end_date: datetime = None, include_fixe
     )
 
 
-def process_queue(agent, queue: List[Dict[str, Any]], printed: Dict[str, Any]) -> List[Dict[str, Any]]:
-    processor = PrintQueueProcessor(
+def process_queue(agent) -> None:
+    storage = agent.storage
+    PrintQueueProcessor(
         logger=agent.logger,
         is_quiet_time=agent.is_quiet_time,
-        save_queue=agent.save_queue,
-        mark_as_printed=agent.mark_as_printed,
+        load_queue=agent.load_queue,
+        claim=storage.claim_queued_print,
+        print_started_at=storage.print_started_at,
+        return_to_queue=storage.return_to_queue,
+        remove_from_queue=storage.remove_from_queue,
         notify_messenger=agent._notify_messenger,
-        retry=agent._retry,
         print_label=agent.print_label,
-        claim_print=agent.claim_physical_print,
-        release_print_claim=agent.release_physical_print,
-        print_error_type=PrintError,
         errors_total=PRINT_LABEL_ERRORS_TOTAL,
         now=lambda: datetime.now(),
-    )
-    return processor.process(queue, printed)
+    ).process()
 
 
 def order_processor(agent) -> PrintOrderProcessor:
@@ -67,17 +59,11 @@ def order_processor(agent) -> PrintOrderProcessor:
         retry=agent._retry,
         get_order_packages=agent.get_order_packages,
         collect_order_labels=agent._collect_order_labels,
-        is_quiet_time=agent.is_quiet_time,
-        save_queue=agent.save_queue,
-        print_label=agent.print_label,
-        mark_as_printed=agent.mark_as_printed,
-        notify_messenger=agent._notify_messenger,
+        enqueue_order=agent.storage.enqueue_order,
         should_send_error_notification=agent._should_send_error_notification,
         send_label_error_notification=agent._send_label_error_notification,
         increment_error_notification=agent.notifier.increment_error_notification,
-        wait=agent._stop_event.wait,
         errors_total=PRINT_LABEL_ERRORS_TOTAL,
-        print_error_type=PrintError,
         now=lambda: datetime.now(),
     )
 
@@ -113,11 +99,11 @@ def agent_loop(agent) -> None:
 def run_print_iteration(agent) -> None:
     loop_start = datetime.now()
     agent._write_heartbeat()
+    agent.refresh_config()
     agent.clean_old_printed_orders()
     printed_entries = agent.load_printed_orders()
     printed = {entry["order_id"]: entry["printed_at"] for entry in printed_entries}
     queue = agent.load_queue()
-    queue = agent._restore_in_progress(queue)
 
     try:
         try:
@@ -140,9 +126,9 @@ def run_print_iteration(agent) -> None:
         agent.logger.error("[BLAD PETLI ZAMOWIEN] %s", exc)
         PRINT_LABEL_ERRORS_TOTAL.labels(stage="loop").inc()
 
-    # Jedno miejsce druku: po dopisaniu nowych etykiet, z claimem na zamówienie.
-    queue = agent._process_queue(queue, printed)
-    agent.save_queue(queue)
+    # Jedno miejsce druku: po dopisaniu nowych etykiet, z zajeciem zamowienia.
+    agent._process_queue()
+    agent.storage.update_queue_metrics(agent.load_queue())
     duration = (datetime.now() - loop_start).total_seconds()
     PRINT_AGENT_ITERATION_SECONDS.observe(duration)
     agent._write_heartbeat()

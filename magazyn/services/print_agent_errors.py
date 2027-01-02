@@ -11,6 +11,10 @@ class PrintError(Exception):
     """Raised when sending data to the printer fails."""
 
 
+class PrintOutcomeUnknown(PrintError):
+    """Etykieta mogla sie wydrukowac. Ponowienie w ciemno daloby duplikat."""
+
+
 class ShipmentExpiredError(ApiError):
     """Przesylka wygasla/anulowana - wymaga ponownego utworzenia."""
 
@@ -40,6 +44,7 @@ class IncompleteReceiverData(Exception):
 __all__ = [
     "ApiError",
     "PrintError",
+    "PrintOutcomeUnknown",
     "ShipmentExpiredError",
     "ShipmentRejected",
     "IncompleteReceiverData",

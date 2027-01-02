@@ -3,9 +3,13 @@
 from unittest.mock import Mock
 
 import pytest
+import requests
 
 from magazyn.allegro_api.shipment_management import AllegroShipmentError
 from magazyn.services.print_agent_errors import IncompleteReceiverData, ShipmentRejected
+from magazyn.services.print_agent_runtime_shipments import (
+    get_order_packages_from_shipment_management,
+)
 from magazyn.services.print_agent_shipment_creation import PrintShipmentCreator
 
 
@@ -21,7 +25,9 @@ def _creator(**overrides):
         "get_shipment_details": Mock(),
         "add_shipment_tracking": Mock(),
         "update_fulfillment_status": Mock(),
+        "load_state_value": Mock(return_value=None),
         "save_state_value": Mock(),
+        "get_create_command_status": Mock(),
     }
     defaults.update(overrides)
     return PrintShipmentCreator(**defaults)
@@ -224,3 +230,95 @@ def test_create_raises_human_reason_when_allegro_rejects_phone():
         creator.create("allegro_order-1", "checkout-1", order_data)
 
     assert caught.value.reason == "Numer telefonu musi być polskim numerem komórkowym."
+
+
+class FakeShipmentApi:
+    """Polecenia Allegro: to samo commandId nigdy nie tworzy drugiej przesylki."""
+
+    def __init__(self):
+        self.commands = {}
+        self.state = {}
+        self.lose_response = False
+
+    def create(self, *, command_id, **_kwargs):
+        self.commands.setdefault(command_id, f"ship-{len(self.commands) + 1}")
+        if self.lose_response:
+            self.lose_response = False
+            raise requests.ReadTimeout("x")
+        return {"commandId": command_id}
+
+    def status(self, command_id):
+        if command_id not in self.commands:
+            raise requests.HTTPError("x", response=Mock(status_code=404))
+        return {"status": "SUCCESS", "shipmentId": self.commands[command_id]}
+
+    def save(self, key, value):
+        self.state.pop(key, None)
+        if value is not None:
+            self.state[key] = value
+
+    def creator(self, **overrides):
+        values = {
+            "fetch_order_detail": Mock(return_value={"delivery": {"method": {"id": "m"}}}),
+            "create_shipment": self.create,
+            "wait_for_shipment_creation": self.status,
+            "get_create_command_status": self.status,
+            "get_shipment_details": Mock(return_value={"packages": [{"waybill": "W"}]}),
+            "load_state_value": self.state.get,
+            "save_state_value": self.save,
+        }
+        values.update(overrides)
+        return _creator(**values)
+
+
+def _complete_order():
+    return {
+        **_ready_order(),
+        "delivery_fullname": "Jan Test",
+        "phone": "+48111222333",
+        "email": "a@example.com",
+    }
+
+
+def test_timeout_nie_tworzy_drugiej_przesylki():
+    api = FakeShipmentApi()
+    api.lose_response = True
+    assert api.creator().create("allegro_order-1", "c", _complete_order()) == []
+    result = api.creator().create("allegro_order-1", "c", _complete_order())
+    assert result[0]["shipment_id"] == "ship-1"
+    assert len(api.commands) == 1
+    assert api.state == {"sm_shipment:allegro_order-1": "ship-1"}
+
+
+def test_polecenie_ktore_nie_dotarlo_idzie_z_tym_samym_id():
+    api = FakeShipmentApi()
+    api.state["sm_command:allegro_order-1"] = "cmd-stare"
+    api.creator().create("allegro_order-1", "c", _complete_order())
+    assert list(api.commands) == ["cmd-stare"]
+
+
+def test_odrzucone_polecenie_dostaje_nowe_id():
+    api = FakeShipmentApi()
+    rejected = Mock(side_effect=AllegroShipmentError([{"message": "zly adres"}], command_id="x"))
+    with pytest.raises(ShipmentRejected):
+        api.creator(wait_for_shipment_creation=rejected).create(
+            "allegro_order-1", "c", _complete_order()
+        )
+    assert api.state == {}
+    api.creator().create("allegro_order-1", "c", _complete_order())
+    assert len(api.commands) == 2
+
+
+def test_wlasny_numer_listu_po_przerwaniu_nie_blokuje_dokonczenia():
+    state = {"sm_command:allegro_a": "cmd"}
+    create = Mock(return_value=[{"shipment_id": "ship-1"}])
+    result = get_order_packages_from_shipment_management(
+        "allegro_a",
+        load_state_value=state.get,
+        save_state_value=state.__setitem__,
+        get_shipment_details=Mock(),
+        create_allegro_shipment=create,
+        logger=Mock(),
+        list_order_shipments=Mock(return_value=[{"waybill": "W"}]),
+    )
+    assert result == [{"shipment_id": "ship-1"}]

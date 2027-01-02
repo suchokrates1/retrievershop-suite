@@ -147,6 +147,7 @@ def create_shipment(
     additional_services: Optional[list[str]] = None,
     additional_properties: Optional[dict] = None,
     credentials_id: Optional[str] = None,
+    command_id: Optional[str] = None,
 ) -> dict:
     """Utworz przesylke w Allegro Shipment Management (async command).
 
@@ -184,6 +185,8 @@ def create_shipment(
         Uslugi dodatkowe (np. "ADDITIONAL_HANDLING").
     additional_properties : dict, optional
         Dodatkowe wlasciwosci (np. {"inpost#sendingMethod": "parcel_locker"}).
+    command_id : str, optional
+        UUID polecenia. To samo id przy ponowieniu nie tworzy drugiej przesylki.
     credentials_id : str, optional
         DEPRECATED w API Allegro. Nie przekazywac - deliveryMethodId sam
         determinuje umowe. Pole zachowane dla kompatybilnosci wstecznej.
@@ -195,7 +198,7 @@ def create_shipment(
     """
     url = f"{API_BASE_URL}/shipment-management/shipments/create-commands"
 
-    command_id = str(uuid.uuid4())
+    command_id = command_id or str(uuid.uuid4())
 
     input_data = {
         "deliveryMethodId": delivery_method_id,

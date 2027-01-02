@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from magazyn.services.printing import CupsPrinter, PrintCommandError, PrintJobTimeoutError
+from magazyn.services.printing import CupsPrinter, PrintCommandError, PrintJobTimeoutError, PrintOutcomeUnknownError
 
 
 def _proc(args, *, returncode=0, stdout=b"", stderr=b""):
@@ -208,3 +208,26 @@ def test_parse_job_id():
         "Xprinter-470"
     )
     assert CupsPrinter._parse_job_id("something else") is None
+
+
+@patch("magazyn.services.printing.time.sleep", return_value=None)
+@patch("magazyn.services.printing.subprocess.run")
+def test_blad_lpstat_nie_znaczy_wydrukowano(mock_run, _sleep):
+    def side_effect(args, **_kwargs):
+        return _lp_ok(args) if args[0] == "lp" else _proc(args, returncode=1)
+
+    mock_run.side_effect = side_effect
+    printer = CupsPrinter(printer_name="Zebra", job_timeout_seconds=1, poll_interval_seconds=0.2)
+    clock = iter(range(100))
+    with patch("magazyn.services.printing.time.monotonic", side_effect=lambda: next(clock)):
+        with pytest.raises(PrintOutcomeUnknownError):
+            printer.print_text("test")
+    assert [c.args[0][0] for c in mock_run.call_args_list].count("lp") == 1
+
+
+@patch("magazyn.services.printing.subprocess.run")
+def test_polecenia_cups_maja_limit_czasu(mock_run):
+    mock_run.side_effect = subprocess.TimeoutExpired("lp", 30)
+    with pytest.raises(PrintOutcomeUnknownError, match="brak odpowiedzi"):
+        CupsPrinter(printer_name="Zebra").print_text("test")
+    assert mock_run.call_args.kwargs["timeout"] == 30
