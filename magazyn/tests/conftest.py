@@ -1,9 +1,20 @@
+import shutil
+
 import pytest
 from magazyn.factory import create_app
-from magazyn.db import reset_db
 from magazyn.settings_store import settings_store
 from magazyn.models.products import Product
 from collections import OrderedDict
+
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+
+
+@event.listens_for(Engine, "connect")
+def _fast_test_database(dbapi_connection, _record):
+    """Baza testowa zyje jeden test, wiec nie czekamy na zapis na dysk."""
+    if type(dbapi_connection).__module__.startswith("sqlite3"):
+        dbapi_connection.execute("PRAGMA synchronous=OFF")
 
 
 def make_product(category="Szelki", brand="Truelove", series=None, color="Czarny"):
@@ -25,11 +36,26 @@ def make_product(category="Szelki", brand="Truelove", series=None, color="Czarny
         color=color
     )
 
+@pytest.fixture(scope="session")
+def _empty_database(tmp_path_factory):
+    """Pusta baza z aktualnym schematem. Kopia jest szybsza niz tworzenie tabel."""
+    from sqlalchemy import create_engine
+
+    from magazyn.models.base import Base
+
+    path = tmp_path_factory.mktemp("schema") / "empty.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    return path
+
+
 @pytest.fixture
-def app(tmp_path, monkeypatch):
+def app(tmp_path, monkeypatch, _empty_database):
     """Create and configure a new app instance for each test."""
     # Use an isolated temporary database per test to avoid leaking state
     db_path = tmp_path / "test.db"
+    shutil.copyfile(_empty_database, db_path)
     log_path = tmp_path / "test.log"
     lock_path = tmp_path / "agent.lock"
 
@@ -118,9 +144,7 @@ def app(tmp_path, monkeypatch):
         'SERVER_NAME': 'localhost',
     })
 
-    # 4. Ensure the test database schema is freshly created for each test
     with app.app_context():
-        reset_db()
         yield app
 
 
